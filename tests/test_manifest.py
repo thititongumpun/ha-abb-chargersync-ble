@@ -15,7 +15,7 @@ def test_manifest():
     manifest = json.loads((PKG / "manifest.json").read_text())
     assert manifest["domain"] == PKG.name == "abb_chargersync_ble"
     assert manifest["config_flow"] is True and manifest["iot_class"] == "local_polling"
-    assert manifest["dependencies"] == ["bluetooth_adapters"] and manifest["version"]
+    assert manifest["dependencies"] == ["bluetooth_adapters", "http"] and manifest["version"]
     # hassfest wants domain and name first, then the rest sorted.
     assert list(manifest)[:2] == ["domain", "name"] and list(manifest)[2:] == sorted(list(manifest)[2:])
 

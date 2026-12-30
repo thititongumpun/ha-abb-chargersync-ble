@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- Shows abb-charger-card with invented data, outside Home Assistant. Used for the README screenshot:
+     serve the repository root (python3 -m http.server) and open /docs/card-demo.html, or add ?dark. -->
+<meta charset="utf-8">
+<title>abb-charger-card demo</title>
+<style>
+  :root { --primary-color: #03a9f4; --primary-text-color: #212121; --secondary-text-color: #727272; --divider-color: #e0e0e0;
+          --card-background-color: #fff; --secondary-background-color: #f1f3f4; --page: #fafafa; }
+  :root.dark { --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --divider-color: #2f2f2f;
+               --card-background-color: #1c1c1c; --secondary-background-color: #282828; --page: #111; }
+  body { margin: 0; padding: 24px; background: var(--page); color: var(--primary-text-color);
+         font: 14px/1.4 Roboto, "Noto Sans Thai", system-ui, sans-serif; display: flex; gap: 24px; align-items: flex-start; }
+  abb-charger-card { width: 360px; display: block; }
+</style>
+<script type="module">
+  import "../custom_components/abb_chargersync_ble/www/abb-charger-card.js";
+  import { fakeHass } from "../tests/js/fixture.mjs";
+
+  // Stand-ins for the two Home Assistant elements the card uses.
+  customElements.define("ha-card", class extends HTMLElement {
+    connectedCallback() {
+      Object.assign(this.style, { background: "var(--card-background-color)", borderRadius: "12px",
+                                  border: "1px solid var(--divider-color)", boxSizing: "border-box" });
+    }
+  });
+  customElements.define("ha-icon", class extends HTMLElement {
+    connectedCallback() {
+      this.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M19.77 7.23l.01-.01-3.72-3.72L15 4.56l2.11 2.11c-.94.36-1.61 1.26-1.61 2.33a2.5 2.5 0 0 0 2.5 2.5c.36 0 .69-.08 1-.21v7.21a1 1 0 0 1-1 1 1 1 0 0 1-1-1V14a2 2 0 0 0-2-2h-1V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v16h10v-7.5h1.5v5A2.5 2.5 0 0 0 18 21a2.5 2.5 0 0 0 2.5-2.5V9c0-.69-.28-1.32-.73-1.77M18 10a1 1 0 0 1-1-1 1 1 0 0 1 1-1 1 1 0 0 1 1 1 1 1 0 0 1-1 1M8 18v-4.5H6L10 6v5h2l-4 7z"/></svg>';
+      this.style.display = "inline-flex";
+    }
+  });
+  if (location.search.includes("dark")) document.documentElement.classList.add("dark");
+  for (const options of [{ charging: true }, {}, { language: "th" }]) {
+    const card = document.createElement("abb-charger-card");
+    card.setConfig({});
+    card.hass = fakeHass(options);
+    document.body.append(card);
+  }
+</script>

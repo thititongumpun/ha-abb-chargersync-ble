@@ -1,6 +1,8 @@
 """The integration inside a real Home Assistant instance, against the fake charger. Needs pytest-homeassistant."""
 import asyncio
+import json
 from datetime import timedelta
+from pathlib import Path
 from struct import pack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -255,3 +257,13 @@ async def test_options_change_the_interval_with_one_reload(hass, radio):
     assert result["type"] == "create_entry"
     assert entry.runtime_data.update_interval == timedelta(seconds=60)
     assert radio.events.count("open") == 2
+
+
+async def test_the_dashboard_card_is_served_and_loaded(hass, hass_client, radio):
+    hass.config.components.add("frontend")  # the real one needs the frontend package; only its presence matters here
+    with patch(f"{PKG}.add_extra_js_url") as load:
+        await setup(hass)
+    version = json.loads((Path(__file__).parents[1] / "custom_components" / DOMAIN / "manifest.json").read_text())["version"]
+    assert load.call_args.args[1] == f"/{DOMAIN}/abb-charger-card.js?v={version}"
+    response = await (await hass_client()).get(f"/{DOMAIN}/abb-charger-card.js")
+    assert response.status == 200 and "abb-charger-card" in await response.text()

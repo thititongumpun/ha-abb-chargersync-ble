@@ -50,26 +50,25 @@ The charger may keep only its most recent sessions (how many is not known). Ever
 
 Session times come from the charger's own clock. This integration does not set that clock; the phone app does when it connects. Sessions dated before 2020 or more than a day in the future are left out.
 
-To see it, add a Markdown card to a dashboard. Replace `sensor.abb_charger_…` with your own entity ids:
+## Dashboard card
+
+<img src="docs/card.png" width="720" alt="abb-charger-card while charging, idle, and in Thai (invented data)">
+
+The integration ships its own card and loads it for you. Edit a dashboard, add a card, search for **ABB charger**, or type:
 
 ```yaml
-type: markdown
-title: Charging history
-content: |
-  **This month:** {{ states('sensor.abb_charger_energy_this_month') }} kWh in {{ state_attr('sensor.abb_charger_energy_this_month', 'month_sessions') }} sessions
-
-  | Month | kWh | Sessions |
-  |:--|--:|--:|
-  {% for m in state_attr('sensor.abb_charger_energy_this_month', 'monthly') or [] -%}
-  | {{ m.month }} | {{ m.energy }} | {{ m.sessions }} |
-  {% endfor %}
-
-  | Start | End | kWh | Minutes |
-  |:--|:--|--:|--:|
-  {% for s in state_attr('sensor.abb_charger_last_session_energy', 'sessions') or [] -%}
-  | {{ s.start }} | {{ s.end }} | {{ s.energy }} | {{ s.minutes }} |
-  {% endfor %}
+type: custom:abb-charger-card
 ```
+
+It finds the charger by itself and shows the status, a slider for the current limit, live values while a car is charging, this month and last month, a bar for each month that had a session and the latest sessions. Text is English or Thai, following the language of the signed-in Home Assistant user.
+
+| Option | Use |
+| --- | --- |
+| `device_id` or `entity` | Pick a charger when you have more than one. `entity` is any entity of that charger |
+| `title` | Another name than the device's |
+| `language` | `en` or `th`, to fix the language |
+
+If the card type is unknown right after an update, reload the browser page once. To see the card with invented data outside Home Assistant, serve this repository (`python3 -m http.server`) and open `/docs/card-demo.html`.
 
 ## How it works, and what it stores
 
@@ -100,6 +99,8 @@ pytest
 
 pip install 'pytest-homeassistant[bluetooth]'   # adds the tests that run inside Home Assistant
 pytest
+
+node --test tests/js/*.test.mjs                 # the dashboard card (Node 22.7 or newer)
 ```
 
 No charger is needed: a fake one answers in the tests. The encrypted frames are checked by a round trip through that fake charger, not against bytes captured from a real one.

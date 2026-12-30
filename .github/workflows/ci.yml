@@ -29,6 +29,11 @@ jobs:
       # Then inside a real Home Assistant: set-up, entities, re-authentication, the stored history.
       - run: pip install 'pytest-homeassistant[bluetooth]'
       - run: python -m pytest -q
+      # The dashboard card: plain JavaScript, tested against a fake hass object.
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "24"
+      - run: node --test tests/js/*.test.mjs
 
   hassfest:
     name: Home Assistant validation
