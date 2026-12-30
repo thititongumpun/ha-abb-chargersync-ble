@@ -1,0 +1,88 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "เข้าสู่ระบบ ChargerSync",
+        "description": "ใช้ครั้งเดียวเพื่อดึงกุญแจ Bluetooth ของตู้ชาร์จ ระบบไม่เก็บรหัสผ่าน ปิดแอป ChargerSync บนมือถือ และให้ตู้อยู่ในระยะ Bluetooth ของ Home Assistant",
+        "data": {
+          "email": "อีเมล",
+          "password": "รหัสผ่าน"
+        }
+      },
+      "device": {
+        "title": "เลือกตู้ชาร์จ",
+        "data": {
+          "device": "ตู้ชาร์จ"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "ChargerSync ไม่รับอีเมลหรือรหัสผ่านนี้",
+      "cannot_connect": "ติดต่อ Cloud ของ ChargerSync ไม่ได้ ลองอีกครั้ง"
+    },
+    "abort": {
+      "already_configured": "ตู้ชาร์จนี้ตั้งค่าไว้แล้ว",
+      "no_devices": "บัญชี ChargerSync นี้ยังไม่มีตู้ชาร์จ เพิ่มตู้ในแอปมือถือก่อน",
+      "not_in_range": "Home Assistant มองไม่เห็นตู้ชาร์จผ่าน Bluetooth ปิดแอป ChargerSync บนมือถือ ขยับตัวรับ Bluetooth ให้ใกล้ขึ้น แล้วลองอีกครั้ง",
+      "unsupported_mode": "ตู้ชาร์จนี้ไม่ได้ประกาศโหมด Bluetooth แบบเข้ารหัสที่ integration นี้รองรับ",
+      "wrong_account": "บัญชีนี้ไม่ใช่เจ้าของตู้ชาร์จ",
+      "cannot_connect": "ดึงกุญแจของตู้ชาร์จจาก Cloud ของ ChargerSync ไม่ได้ ลองอีกครั้ง",
+      "reauth_successful": "อัปเดตกุญแจของตู้ชาร์จแล้ว"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "จำนวนวินาทีระหว่างการอ่านค่า"
+        },
+        "data_description": {
+          "scan_interval": "การอ่านค่าแต่ละครั้งเชื่อมต่อไม่กี่วินาที ช่วงนั้นแอปมือถือจะเชื่อมต่อไม่ได้"
+        }
+      }
+    }
+  },
+  "entity": {
+    "number": {
+      "limit": {
+        "name": "จำกัดกระแส"
+      }
+    },
+    "sensor": {
+      "state": {
+        "name": "สถานะ",
+        "state": {
+          "idle": "ว่าง",
+          "connected": "เสียบสายแล้ว",
+          "waiting": "รอ",
+          "reserved": "จองไว้",
+          "suspended_evse": "ตู้พักการชาร์จ",
+          "suspended_ev": "รถพักการชาร์จ",
+          "charging": "กำลังชาร์จ",
+          "pausing": "กำลังพัก",
+          "finished": "ชาร์จเสร็จ",
+          "unavailable": "ใช้งานไม่ได้",
+          "fault": "ขัดข้อง"
+        }
+      },
+      "max_current": {
+        "name": "กระแสสูงสุด"
+      },
+      "voltage": {
+        "name": "แรงดัน"
+      },
+      "current": {
+        "name": "กระแส"
+      },
+      "power": {
+        "name": "กำลังไฟ"
+      },
+      "energy": {
+        "name": "พลังงานรอบนี้"
+      },
+      "duration": {
+        "name": "เวลาชาร์จรอบนี้"
+      }
+    }
+  }
+}

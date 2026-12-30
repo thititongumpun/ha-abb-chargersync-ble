@@ -1,0 +1,13 @@
+{
+  "domain": "abb_chargersync_ble",
+  "name": "ABB ChargerSync Bluetooth",
+  "codeowners": ["@thititongumpun"],
+  "config_flow": true,
+  "dependencies": ["bluetooth_adapters"],
+  "documentation": "https://github.com/thititongumpun/ha-abb-chargersync-ble",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/thititongumpun/ha-abb-chargersync-ble/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

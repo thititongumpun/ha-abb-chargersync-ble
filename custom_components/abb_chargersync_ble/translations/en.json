@@ -1,0 +1,88 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sign in to ChargerSync",
+        "description": "Used once to fetch your charger's Bluetooth key. The password is not stored. Keep the ChargerSync phone app closed, and the charger within Bluetooth range of Home Assistant.",
+        "data": {
+          "email": "E-mail",
+          "password": "Password"
+        }
+      },
+      "device": {
+        "title": "Choose a charger",
+        "data": {
+          "device": "Charger"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "ChargerSync refused the e-mail or password.",
+      "cannot_connect": "Could not reach the ChargerSync cloud. Try again."
+    },
+    "abort": {
+      "already_configured": "This charger is already set up.",
+      "no_devices": "This ChargerSync account has no chargers. Add the charger in the phone app first.",
+      "not_in_range": "Home Assistant cannot see the charger over Bluetooth. Close the ChargerSync phone app, move a Bluetooth adapter or proxy closer, and try again.",
+      "unsupported_mode": "This charger does not advertise the encrypted Bluetooth mode this integration supports.",
+      "wrong_account": "This account does not own the charger.",
+      "cannot_connect": "Could not fetch the charger's key from the ChargerSync cloud. Try again.",
+      "reauth_successful": "The charger's key was updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Seconds between readings"
+        },
+        "data_description": {
+          "scan_interval": "Each reading connects for a few seconds. The phone app cannot connect during that time."
+        }
+      }
+    }
+  },
+  "entity": {
+    "number": {
+      "limit": {
+        "name": "Current limit"
+      }
+    },
+    "sensor": {
+      "state": {
+        "name": "Status",
+        "state": {
+          "idle": "Idle",
+          "connected": "Plugged in",
+          "waiting": "Waiting",
+          "reserved": "Reserved",
+          "suspended_evse": "Paused by charger",
+          "suspended_ev": "Paused by car",
+          "charging": "Charging",
+          "pausing": "Pausing",
+          "finished": "Finished",
+          "unavailable": "Unavailable",
+          "fault": "Fault"
+        }
+      },
+      "max_current": {
+        "name": "Maximum current"
+      },
+      "voltage": {
+        "name": "Voltage"
+      },
+      "current": {
+        "name": "Current"
+      },
+      "power": {
+        "name": "Power"
+      },
+      "energy": {
+        "name": "Session energy"
+      },
+      "duration": {
+        "name": "Session duration"
+      }
+    }
+  }
+}
