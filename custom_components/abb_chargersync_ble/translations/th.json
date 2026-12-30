@@ -22,6 +22,7 @@
     },
     "abort": {
       "already_configured": "ตู้ชาร์จนี้ตั้งค่าไว้แล้ว",
+      "already_in_progress": "กำลังตั้งค่าตู้ชาร์จนี้อยู่แล้ว",
       "no_devices": "บัญชี ChargerSync นี้ยังไม่มีตู้ชาร์จ เพิ่มตู้ในแอปมือถือก่อน",
       "not_in_range": "Home Assistant มองไม่เห็นตู้ชาร์จผ่าน Bluetooth ปิดแอป ChargerSync บนมือถือ ขยับตัวรับ Bluetooth ให้ใกล้ขึ้น แล้วลองอีกครั้ง",
       "unsupported_mode": "ตู้ชาร์จนี้ไม่ได้ประกาศโหมด Bluetooth แบบเข้ารหัสที่ integration นี้รองรับ",
@@ -61,7 +62,7 @@
           "charging": "กำลังชาร์จ",
           "pausing": "กำลังพัก",
           "finished": "ชาร์จเสร็จ",
-          "unavailable": "ใช้งานไม่ได้",
+          "out_of_service": "งดให้บริการ",
           "fault": "ขัดข้อง"
         }
       },
@@ -82,6 +83,18 @@
       },
       "duration": {
         "name": "เวลาชาร์จรอบนี้"
+      },
+      "total_energy": {
+        "name": "พลังงานสะสมทั้งหมด"
+      },
+      "last_session_energy": {
+        "name": "พลังงานรอบล่าสุด"
+      },
+      "month_energy": {
+        "name": "พลังงานเดือนนี้"
+      },
+      "last_month_energy": {
+        "name": "พลังงานเดือนที่แล้ว"
       }
     }
   }

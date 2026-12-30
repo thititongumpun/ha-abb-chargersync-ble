@@ -37,7 +37,7 @@ def test_every_state_and_sensor_is_translated():
 
 
 def test_pure_modules_do_not_import_home_assistant():
-    for name in ("protocol.py", "client.py", "cloud.py"):
+    for name in ("protocol.py", "client.py", "cloud.py", "sessions.py"):
         tree = ast.parse((PKG / name).read_text())
         modules = [n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
         modules += [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]

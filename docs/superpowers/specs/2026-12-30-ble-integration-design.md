@@ -35,7 +35,8 @@ Protocol facts are in `docs/protocol.md` (from static analysis of ChargerSync 3.
 - **Setup (config flow):** email + password → ChargerSync cloud login → list chargers → pick one → fetch that charger's Bluetooth key (`POST api/v2/devices/{id}/cipher`). The entry stores device number, account user id, key and info. The password and tokens are not stored. The charger's Bluetooth address is found by advertised name = device number; if it is not in range, setup says so.
 - **Polling:** every 5 minutes by default (option, 30 s – 1 h): connect, authenticate (3-step AES-GCM handshake), read system info, status and current limit, disconnect. The connection is dropped between polls because the charger accepts one Bluetooth client and the phone app must still work.
 - **Setting the limit:** the number entity opens a session, writes the limit (6 A to the maximum the charger reports), reads it back.
-- **Key rejected:** the entry asks for re-authentication, which fetches the key again.
+- **Key rejected:** after two refusals in a row the entry asks for re-authentication, which fetches the key again.
+- **Charging history (owner, added during the build: "history and a monthly summary, shown in Home Assistant is enough"):** each poll also reads the lifetime energy counter and the charger's list of finished sessions. Sessions are merged by sequence number into a log stored by Home Assistant, because the charger keeps only a few. Sensors: lifetime energy, last session energy (with the 20 newest sessions as an attribute), energy this month (with session count and a 12-month summary) and energy last month. No PDF, no e-mail.
 - **Entities:** status; current limit (number); maximum current; while charging: voltage, current, power (V × I), session energy, session duration, per the app's parser. Firmware goes on the device.
 
 ## Parts

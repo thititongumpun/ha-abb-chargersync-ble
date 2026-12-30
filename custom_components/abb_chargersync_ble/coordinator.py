@@ -12,14 +12,22 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .client import AuthFailed, Credentials, run
 from .const import (CONF_DEVICE_NUMBER, CONF_INFO, CONF_KEY, CONF_USER_ID, DEFAULT_SCAN_INTERVAL, DOMAIN,
                     NOTIFY_UUID, WRITE_UUID)
 from .protocol import ProtocolError, advertised
+from .sessions import merge, restore, summary
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def session_store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, dict]]:
+    """The log of finished charging sessions. The charger itself may keep only the most recent ones."""
+    return Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
 
 
 class ChargerCoordinator(DataUpdateCoordinator[dict]):
@@ -31,19 +39,39 @@ class ChargerCoordinator(DataUpdateCoordinator[dict]):
         self._creds = Credentials(data[CONF_DEVICE_NUMBER], data[CONF_USER_ID],
                                   bytes.fromhex(data[CONF_KEY]), bytes.fromhex(data[CONF_INFO]))
         self._lock = asyncio.Lock()  # the charger accepts one connection; polls and writes take turns
+        self._store = session_store(hass, entry)
+        self._log: dict[str, dict] = {}
+
+    async def _async_setup(self) -> None:
+        self._log = restore(await self._store.async_load())
 
     async def _async_update_data(self) -> dict:
-        return await self._session()
+        return await self._read()
 
     async def async_set_limit(self, amps: int) -> None:
         try:
-            data = await self._session(amps)
-        except ConfigEntryAuthFailed as err:
-            self.config_entry.async_start_reauth(self.hass)
-            raise HomeAssistantError(str(err)) from err
-        except UpdateFailed as err:
+            data = await self._read(amps)
+        except (ConfigEntryAuthFailed, UpdateFailed) as err:
+            if isinstance(err, ConfigEntryAuthFailed):
+                self.config_entry.async_start_reauth(self.hass)
+            # The write may or may not have reached the charger: show what it really holds.
+            self.config_entry.async_create_background_task(self.hass, self.async_request_refresh(), "read after failed set")
             raise HomeAssistantError(str(err)) from err
         self.async_set_updated_data(data)
+
+    async def _read(self, amps: int | None = None) -> dict:
+        try:
+            try:
+                data = await self._session(amps)
+            except AuthFailed:
+                # One refusal can be a glitch, and asking for the password stops all polling: try once more first.
+                data = await self._session(amps)
+        except AuthFailed:
+            raise ConfigEntryAuthFailed("The charger does not accept the stored key") from None
+        now = dt_util.now()
+        if merge(self._log, data.pop("history", []), now.timestamp()):
+            await self._store.async_save(self._log)
+        return data | summary(self._log, now)
 
     async def _session(self, amps: int | None = None) -> dict:
         async with self._lock:
@@ -65,13 +93,17 @@ class ChargerCoordinator(DataUpdateCoordinator[dict]):
                     return await run(lambda part: client.write_gatt_char(char, part, response=False),
                                      inbox, chunk, self._creds, version, amps)
                 finally:
-                    await client.disconnect()
-            except AuthFailed as err:
-                raise ConfigEntryAuthFailed("The charger no longer accepts the stored key") from err
+                    try:
+                        await client.disconnect()
+                    except (BleakError, TimeoutError) as err:  # must not replace the session's own outcome
+                        _LOGGER.debug("Disconnect failed (%s)", type(err).__name__)
+            except AuthFailed:
+                raise
             except ProtocolError as err:
                 raise UpdateFailed(str(err)) from err
-            except TimeoutError as err:
-                raise UpdateFailed("Charger did not answer in time") from err
+            except TimeoutError:
+                raise UpdateFailed("Charger did not answer in time") from None
             except BleakError as err:
                 # Busy with the phone app, out of range, or the adapter failed. The next poll retries.
-                raise UpdateFailed(f"Bluetooth connection failed ({type(err).__name__})") from err
+                # `from None`: bleak's own message can carry the charger's address.
+                raise UpdateFailed(f"Bluetooth connection failed ({type(err).__name__})") from None

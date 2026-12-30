@@ -13,19 +13,19 @@
 ## Global Constraints
 
 - Domain `abb_chargersync_ble`; package `custom_components/abb_chargersync_ble`.
-- Only these commands may ever be built: `0xFE` auth steps 1–3, `0xB1`, `0xB5` (body `00`), `0xE0`, and `0xC0` with body `00 || amps`, 6 ≤ amps ≤ 32. Anything else raises.
+- Only these commands may ever be built: `0xFE` auth steps 1–3, the reads `0xB1`, `0xB5` (body `00`), `0xE0`, `0xB8`, `0xB7` (body `00`), and `0xC0` with body `00 || amps`, 6 ≤ amps ≤ 32. Anything else raises. (`0xB8` and `0xB7` were added with the charging-history request, after a read-only live check.)
 - Never downgrade to the unencrypted mode. Advertised mode must be 1.
 - No password or OAuth token in the config entry. Entry data: `address`, `device_number`, `user_id`, `key`, `info` (hex), `name`.
 - Never log device number, address, key, info, user id, or raw frames.
 - Nothing identifying the owner's charger or account in the repository. Tests use synthetic values.
-- `protocol.py`, `client.py`, `cloud.py` import nothing from `homeassistant` (tests run without HA).
+- `protocol.py`, `client.py`, `cloud.py`, `sessions.py` import nothing from `homeassistant` (tests run without HA).
 - No code copied from other integrations (the reference repo has no licence). Facts only.
 
 ## Review Focus
 
 1. Charger out of range or busy with the phone app → entities go unavailable, next poll retries, no stuck connection.
 2. A notification split at any byte boundary, or two frames in one notification → decoded correctly.
-3. Key no longer accepted (bad tag or non-zero auth result) → re-authentication is requested, not an endless silent failure.
+3. Key no longer accepted (bad tag or non-zero auth result, twice in a row) → re-authentication is requested, not an endless silent failure. One odd reply must not stop polling.
 4. Setting a limit above the charger's reported maximum or below 6 A → refused before any write.
 5. A poll and a "set limit" at the same moment → one session at a time, never two connections.
 

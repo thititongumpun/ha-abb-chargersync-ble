@@ -1,6 +1,6 @@
 # ABB ChargerSync Bluetooth for Home Assistant
 
-Read an ABB / ChargeDot wallcharger and set its charging current limit from Home Assistant over Bluetooth. For chargers that have **Bluetooth only**: no Wi-Fi, no Ethernet, shown as offline in the ChargerSync cloud, and so out of reach of the cloud-based integrations.
+Read an ABB / ChargeDot wallcharger, set its charging current limit and keep its charging history in Home Assistant, over Bluetooth. For chargers that have **Bluetooth only**: no Wi-Fi, no Ethernet, shown as offline in the ChargerSync cloud, and so out of reach of the cloud-based integrations.
 
 Unofficial. Not affiliated with, endorsed by or supported by ABB or ChargeDot. Use at your own risk.
 
@@ -12,18 +12,21 @@ Unofficial. Not affiliated with, endorsed by or supported by ABB or ChargeDot. U
 | Current limit | A slider from 6 A up to the charger's maximum |
 | Maximum current | What the charger is rated or configured for |
 | Voltage, current, power, session energy, session duration | Only while a car is charging |
+| Lifetime energy | The charger's own kWh counter. It has the right type for the Energy dashboard; whether it moves during a charge or only at the end has not been observed yet |
+| Last session energy | Carries a list of the 20 most recent sessions (start, end, kWh, minutes) |
+| Energy this month, Energy last month | "This month" also carries the session count and a 12-month summary |
 
 ## Tested on
 
 | Charger | Firmware | What was tested |
 | --- | --- | --- |
-| ABB-branded 7 kW wallbox supplied with Omoda / Jaecoo cars in Thailand (Bluetooth only) | 1.2.7 | Status while idle, reading the limit, setting 32 A to 17 A and back |
+| ABB-branded 7 kW wallbox supplied with Omoda / Jaecoo cars in Thailand (Bluetooth only) | 1.2.7 | Status while idle, reading the limit, setting 32 A to 17 A and back, lifetime energy, session history |
 
 Not tested yet: any value while a car is charging (these follow the phone app's own parser), three-phase chargers (voltage and current show phase 1, power is the sum), other models and firmware. If you try it on something else, please open an issue with the model, firmware and what worked.
 
 ## What you need
 
-- Home Assistant 2025.1 or newer (tested on 2026.12) with a working [Bluetooth](https://www.home-assistant.io/integrations/bluetooth/) adapter or an ESPHome Bluetooth proxy in range of the charger. It must allow active connections.
+- Home Assistant 2025.8 or newer (tested on 2026.12) with a working [Bluetooth](https://www.home-assistant.io/integrations/bluetooth/) adapter or an ESPHome Bluetooth proxy in range of the charger. It must allow active connections.
 - The charger already added to your account in the ChargerSync phone app.
 - Your ChargerSync e-mail and password, typed once during setup.
 
@@ -41,15 +44,42 @@ By hand: copy `custom_components/abb_chargersync_ble` into your `config/custom_c
 
 Under the integration's **Configure** button you can change how often it reads the charger (default every 5 minutes, 30 seconds to 1 hour).
 
+## Charging history and monthly summary
+
+The charger may keep only its most recent sessions (how many is not known). Every reading copies the finished ones into a log that Home Assistant stores (up to 1000 sessions), so the history keeps growing from the day you install this. Months are counted by the day a session ended, in Home Assistant's time zone. Removing the integration deletes the log.
+
+Session times come from the charger's own clock. This integration does not set that clock; the phone app does when it connects. Sessions dated before 2020 or more than a day in the future are left out.
+
+To see it, add a Markdown card to a dashboard. Replace `sensor.abb_charger_…` with your own entity ids:
+
+```yaml
+type: markdown
+title: Charging history
+content: |
+  **This month:** {{ states('sensor.abb_charger_energy_this_month') }} kWh in {{ state_attr('sensor.abb_charger_energy_this_month', 'month_sessions') }} sessions
+
+  | Month | kWh | Sessions |
+  |:--|--:|--:|
+  {% for m in state_attr('sensor.abb_charger_energy_this_month', 'monthly') or [] -%}
+  | {{ m.month }} | {{ m.energy }} | {{ m.sessions }} |
+  {% endfor %}
+
+  | Start | End | kWh | Minutes |
+  |:--|:--|--:|--:|
+  {% for s in state_attr('sensor.abb_charger_last_session_energy', 'sessions') or [] -%}
+  | {{ s.start }} | {{ s.end }} | {{ s.energy }} | {{ s.minutes }} |
+  {% endfor %}
+```
+
 ## How it works, and what it stores
 
-The charger only talks to a client that holds its Bluetooth key. The ChargerSync cloud hands that key to the account that owns the charger; the phone app fetches it the same way. During setup this integration signs in, fetches the key for the charger you picked, and stores in Home Assistant: the charger's number, its Bluetooth address, your numeric account id, and the key. **Your password and login tokens are not stored.** After setup nothing is sent to the cloud.
+The charger only talks to a client that holds its Bluetooth key. The ChargerSync cloud hands that key to the account that owns the charger; the phone app fetches it the same way. During setup this integration signs in, fetches the key for the charger you picked, and stores in Home Assistant: the charger's number, its Bluetooth address, your numeric account id, the key, and later the log of charging sessions. **Your password and login tokens are not stored.** After setup nothing is sent to the cloud.
 
 Each reading is one short Bluetooth connection: connect, authenticate, read, disconnect. Between readings the charger is free for the phone app. While the phone app is connected, Home Assistant cannot read the charger and the entities become unavailable until the next successful reading.
 
-If the charger stops accepting the stored key, Home Assistant asks you to sign in again to fetch a new one.
+If the charger refuses the stored key twice in a row (each reading tries a second time before giving up), Home Assistant asks you to sign in again to fetch a new one. This path is covered by tests against a fake charger only; no real key change has been seen yet.
 
-The integration only ever sends: the authentication handshake, three read requests (system information, status, current limit), and the "set current limit" command with a value from 6 A to the charger's maximum. See [docs/protocol.md](docs/protocol.md) for the wire format.
+The integration only ever sends: the authentication handshake, five read requests (system information, status, current limit, lifetime energy, session history), and the "set current limit" command with a value from 6 A to the charger's maximum. After a set it reads the limit back and reports an error if the charger did not take it. See [docs/protocol.md](docs/protocol.md) for the wire format.
 
 ## Not included
 
@@ -59,16 +89,20 @@ Start and stop charging, schedules, charge modes, RFID cards, firmware updates, 
 
 - **"Home Assistant cannot see the charger over Bluetooth"** during setup: close the phone app, check that the charger appears under Settings → Devices & services → Bluetooth → advertisement monitor, and move the adapter or proxy closer.
 - **Entities unavailable now and then:** the phone app was connected, or the signal is weak. The next reading retries.
-- **Asked to sign in again:** the key was refused. Signing in fetches it again.
+- **Asked to sign in again:** the key was refused twice in a row. Signing in fetches it again.
+- **History sensors empty:** the charger has no finished session yet, its clock is wrong, or its firmware does not answer the history read. Status and the current limit still work. Like every entity here, the history sensors are unavailable while the charger cannot be reached.
 
 ## Development
 
 ```
-pip install pytest cryptography aiohttp
+pip install pytest cryptography aiohttp      # wire format, session, cloud client, history log
+pytest
+
+pip install 'pytest-homeassistant[bluetooth]'   # adds the tests that run inside Home Assistant
 pytest
 ```
 
-The tests run without Home Assistant installed and without a charger: the wire format against fixed vectors, and a full session against a fake charger.
+No charger is needed: a fake one answers in the tests. The encrypted frames are checked by a round trip through that fake charger, not against bytes captured from a real one.
 
 ## Credits
 

@@ -10,11 +10,13 @@ from operator import xor
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-AUTH, SYS, STATUS, POWER, SET = 0xFE, 0xB1, 0xB5, 0xE0, 0xC0
-QUERIES = {SYS: b"", STATUS: b"\0", POWER: b""}
+AUTH, SYS, STATUS, POWER, SET, TOTAL, HISTORY = 0xFE, 0xB1, 0xB5, 0xE0, 0xC0, 0xB8, 0xB7
+# Read-only queries and their fixed bodies, as RequestBodyFactory builds them.
+QUERIES = {SYS: b"", STATUS: b"\0", POWER: b"", TOTAL: b"", HISTORY: b"\0"}
 STATES = {0: "idle", 1: "connected", 2: "waiting", 3: "reserved", 4: "suspended_evse",
-          5: "suspended_ev", 6: "charging", 7: "pausing", 8: "finished", 14: "unavailable", 15: "fault"}
+          5: "suspended_ev", 6: "charging", 7: "pausing", 8: "finished", 14: "out_of_service", 15: "fault"}
 MIN_AMPS, MAX_AMPS = 6, 32
+CLOCK_SET = 1_577_836_800  # 2020-01-01: a session dated before this comes from a clock that was never set
 
 
 class ProtocolError(Exception):
@@ -143,3 +145,27 @@ def parse_power(body: bytes) -> dict:
     """QueryPowerControlResponse: port, maximum amps, then the limit as a little-endian integer."""
     _check(3 <= len(body) <= 6 and body[0] == 0, "unexpected current-limit reply")
     return {"max_current": body[1], "limit": int.from_bytes(body[2:], "little")}
+
+
+def parse_total(body: bytes) -> dict:
+    """QueryChargeQuantityResponse: lifetime energy as a uint32 in 0.01 kWh."""
+    _check(len(body) >= 4, "truncated lifetime energy reply")
+    return {"total_energy": int.from_bytes(body[:4], "little") / 100}
+
+
+def parse_history(body: bytes) -> list[dict]:
+    """HistoryChargeRecordResponse: a 4-byte header (body length, record count), then 38-byte session records.
+
+    Only finished sessions with a plausible date are returned. The record's user-id field (RFID card or
+    account) is skipped.
+    """
+    _check(len(body) >= 4, "truncated history reply")
+    # Another record size would be read as junk and then kept in the stored log for good: refuse it.
+    _check(len(body) == 4 + 38 * struct.unpack_from("<H", body, 2)[0], "history reply is not whole 38-byte records")
+    records = []
+    for pos in range(4, len(body), 38):
+        seq, energy = struct.unpack_from("<IH", body, pos)
+        start, end, duration = struct.unpack_from("<III", body, pos + 25)
+        if end > start >= CLOCK_SET:
+            records.append({"seq": seq, "energy": energy / 100, "start": start, "end": end, "duration": duration})
+    return records

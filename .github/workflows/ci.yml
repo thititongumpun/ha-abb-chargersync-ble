@@ -23,8 +23,11 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.14"
-      # The tests need no Home Assistant: they cover the wire format, a session and the cloud client.
+      # First without Home Assistant: the wire format, a session, the cloud client and the history log.
       - run: pip install pytest cryptography aiohttp
+      - run: python -m pytest -q
+      # Then inside a real Home Assistant: set-up, entities, re-authentication, the stored history.
+      - run: pip install 'pytest-homeassistant[bluetooth]'
       - run: python -m pytest -q
 
   hassfest:

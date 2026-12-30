@@ -3,15 +3,18 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from cryptography.exceptions import InvalidTag
 
-from .protocol import (AUTH, MAX_AMPS, MIN_AMPS, POWER, QUERIES, SET, STATUS, SYS, Frames, ProtocolError,
-                       associated, identity, parse_power, parse_status, parse_system, reply, request)
+from .protocol import (AUTH, HISTORY, MAX_AMPS, MIN_AMPS, POWER, QUERIES, SET, STATUS, SYS, TOTAL, Frames,
+                       ProtocolError, _check, associated, identity, parse_history, parse_power, parse_status,
+                       parse_system, parse_total, reply, request)
 
+_LOGGER = logging.getLogger(__name__)
 EMPTY = bytes(8)
 
 
@@ -24,7 +27,7 @@ class Rejected(ProtocolError):
 
 
 class AuthFailed(ProtocolError):
-    """The handshake failed: the stored key is not accepted (any more)."""
+    """The charger refused the handshake, or its reply did not verify: the stored key is not accepted."""
 
 
 @dataclass(frozen=True)
@@ -38,9 +41,16 @@ class Credentials:
         return "Credentials(<hidden>)"
 
 
+def accepted(body: bytes, step: int) -> None:
+    """A handshake reply starts with its step number and a zero. Another second byte is the charger saying no."""
+    _check(len(body) >= 2 and body[0] == step, "out-of-step handshake reply")
+    if body[1]:
+        raise AuthFailed("handshake step refused")
+
+
 async def run(write: Callable[[bytes], Awaitable[None]], inbox: asyncio.Queue[bytes], chunk: int,
               creds: Credentials, version: int, amps: int | None = None, timeout: float = 12) -> dict:
-    """Authenticate, read system info, status and current limit, optionally set the limit.
+    """Authenticate, read system info, status and current limit, optionally set the limit, then read history.
 
     `write` sends one write-without-response of at most `chunk` bytes; `inbox` receives notifications.
     `version` is the firmware number from the advertisement.
@@ -65,17 +75,16 @@ async def run(write: Callable[[bytes], Awaitable[None]], inbox: asyncio.Queue[by
     try:
         nonce = os.urandom(16)
         _, first = await exchange(AUTH, b"\1" + nonce)
-        if len(first) != 34 or first[:2] != b"\1\0" or not hmac.compare_digest(first[2:18], nonce) \
-                or first[18:] == bytes(16):
-            raise AuthFailed("invalid challenge")
+        accepted(first, 1)
+        # A reply that verifies but has the wrong shape is a glitch, not a wrong key: ProtocolError, so it is retried.
+        _check(len(first) == 34 and hmac.compare_digest(first[2:18], nonce) and first[18:] != bytes(16),
+               "invalid handshake challenge")
         token, second = await exchange(AUTH, b"\2" + first[18:])
-        if second[:2] != b"\2\0" or token == EMPTY:
-            raise AuthFailed("no session token")
-        _, third = await exchange(AUTH, b"\3" + identity(number, creds.user_id))
-        if third[:2] != b"\3\0":
-            raise AuthFailed("identity not acknowledged")
-    except (Rejected, InvalidTag) as err:
-        raise AuthFailed("handshake rejected") from err
+        accepted(second, 2)
+        _check(token != EMPTY, "no session token")
+        accepted((await exchange(AUTH, b"\3" + identity(number, creds.user_id)))[1], 3)
+    except (Rejected, InvalidTag):
+        raise AuthFailed("handshake rejected") from None
 
     try:
         data = parse_system((await exchange(SYS, QUERIES[SYS]))[1], number)
@@ -89,6 +98,18 @@ async def run(write: Callable[[bytes], Awaitable[None]], inbox: asyncio.Queue[by
             if amps != data["limit"]:
                 await exchange(SET, bytes([0, amps]))
                 data |= parse_power((await exchange(POWER, QUERIES[POWER]))[1])
-    except InvalidTag as err:
-        raise ProtocolError("reply failed authentication") from err
+                _check(data["limit"] == amps, "charger did not apply the current limit")
+    except InvalidTag:
+        raise ProtocolError("reply failed authentication") from None
+
+    # Lifetime energy and finished sessions come last and are optional: older firmware may not answer them.
+    # A failure here, even a lost link, must not cost the reading above or turn a finished set into an error.
+    for cmd, parse in ((TOTAL, parse_total), (HISTORY, lambda body: {"history": parse_history(body)})):
+        try:
+            data |= parse((await exchange(cmd, QUERIES[cmd]))[1])
+        except Rejected as err:
+            _LOGGER.debug("Charger refused read %#x (result %d)", cmd, err.result)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Read %#x failed (%s)", cmd, type(err).__name__)
+            break  # a late reply would be taken for the next one
     return data

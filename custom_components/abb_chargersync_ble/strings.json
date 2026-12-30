@@ -22,6 +22,7 @@
     },
     "abort": {
       "already_configured": "This charger is already set up.",
+      "already_in_progress": "Setup for this charger is already in progress.",
       "no_devices": "This ChargerSync account has no chargers. Add the charger in the phone app first.",
       "not_in_range": "Home Assistant cannot see the charger over Bluetooth. Close the ChargerSync phone app, move a Bluetooth adapter or proxy closer, and try again.",
       "unsupported_mode": "This charger does not advertise the encrypted Bluetooth mode this integration supports.",
@@ -61,7 +62,7 @@
           "charging": "Charging",
           "pausing": "Pausing",
           "finished": "Finished",
-          "unavailable": "Unavailable",
+          "out_of_service": "Out of service",
           "fault": "Fault"
         }
       },
@@ -82,6 +83,18 @@
       },
       "duration": {
         "name": "Session duration"
+      },
+      "total_energy": {
+        "name": "Lifetime energy"
+      },
+      "last_session_energy": {
+        "name": "Last session energy"
+      },
+      "month_energy": {
+        "name": "Energy this month"
+      },
+      "last_month_energy": {
+        "name": "Energy last month"
       }
     }
   }

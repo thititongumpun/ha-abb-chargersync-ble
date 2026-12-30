@@ -13,6 +13,8 @@ One charger: ABB-branded 7 kW wallbox supplied with Omoda / Jaecoo cars (Bluetoo
 | B5 status | 0, idle |
 | E0 output current | Port 0, limit 32 A, maximum 32 A |
 | C0 set output current | 32 A to 17 A and back to 32 A, each read back with E0 |
+| B8 lifetime energy | A plausible kWh total, 5-byte body |
+| B7 session history | 38-byte records behind a 4-byte header; a second and third session returned the same records |
 
 The write capacity was 20 bytes. The three authentication notifications were 100, 68 and 68 bytes; the system reply spanned 100 and 13 bytes; status and current replies were 46 and 47 bytes. No pairing and no clock sync were needed. On one connection the first reply started with bytes that are not a frame marker; the cause is unknown, and the decoder skips to the next marker as the app's does.
 
@@ -44,7 +46,7 @@ All byte literals below are hexadecimal, lengths and offsets decimal, multibyte 
 marker || command || result || 00 || length:u16 || flag || xor
 ```
 
-RequestBodyFactory.wrap and encryptedWrap set result to zero. The marker is FE except for commands BA and D9, which use AA. The XOR of every byte including the checksum is zero. Nonzero response results stop This integration. The token starts as eight zeros. RequestBodyFactory.setToken updates it after authentication.
+RequestBodyFactory.wrap and encryptedWrap set result to zero. The marker is FE except for commands BA and D9, which use AA. The XOR of every byte including the checksum is zero. A nonzero response result ends the session in this integration. The token starts as eight zeros. RequestBodyFactory.setToken updates it after authentication.
 
 * Legacy uses flag 00 and length equal to body length. The wire payload is token[8] || body. Total size is 16 + length.
 * Encrypted requests use flag A5 and length equal to the entire payload after the header. Total size is 8 + length. AESUtils uses AES-128-GCM, no padding, a fresh random 12-byte IV for every request and a 16-byte tag. AAD is the device number padded with zeros to 20 bytes followed by the two-byte firmware number obtained by removing dots and parsing decimal digits (ByteUtils.fromShort). On this unit 1.2.7 gives 7F 00. Use the advertisement until B1 replaces the firmware version. The SDK uses zero for a failed parse. This integration requires a valid version and alphanumeric serial.
@@ -63,9 +65,9 @@ The shared identity record is 48 bytes. Offsets 0–19 hold the device number wi
 | 2 | 02 then that server nonce | 02 00 and the new token in the decrypted prefix |
 | 3 | 03 then the 48-byte identity record, using the step 2 token | 03 00 |
 
-Use the zero token through step 2. Validate the client echo, server nonce, authentication tags and transmitted AAD. This integration requires successful acknowledgements for all steps. The SDK requests system information after step 3, then normally synchronizes time. All three reads here succeeded without time sync.
+Use the zero token through step 2. This integration checks the client echo, the server nonce and the authentication tags, and requires a successful acknowledgement for every step. It does not compare the AAD copy sent on the wire: the tag is checked against the locally built AAD, which covers the same bytes. A non-zero frame result, a non-zero byte after the step number, or a failed tag counts as "key not accepted"; a reply that verifies but has the wrong shape is treated as a glitch and retried. The SDK requests system information after step 3, then normally synchronizes time. All three reads here succeeded without time sync.
 
-**Legacy, code only.** DES3Utils.encrypt uses single DES in ECB with PKCS5 padding, no IV, and the fixed eight-byte SDK constant assembled in RequestBodyFactory.buildIdentityAuthenticationRequestBody (lines 524–532 in the targeted decompilation). The 48-byte record gives 56 ciphertext bytes. Send 80 00 followed by the ciphertext padded with zeros to 128 bytes, a 130-byte body. IdentityAuthResponse.process and autoIdentityAuth require status zero at offset 0, hardware text at 1–20, reversed firmware triple at 21–23, communication version at 24–25 and an eight-byte session token at 26–33. The app normally follows with clock sync. this integration implements only encrypted authentication.
+**Legacy, code only.** DES3Utils.encrypt uses single DES in ECB with PKCS5 padding, no IV, and the fixed eight-byte SDK constant assembled in RequestBodyFactory.buildIdentityAuthenticationRequestBody (lines 524–532 in the targeted decompilation). The 48-byte record gives 56 ciphertext bytes. Send 80 00 followed by the ciphertext padded with zeros to 128 bytes, a 130-byte body. IdentityAuthResponse.process and autoIdentityAuth require status zero at offset 0, hardware text at 1–20, reversed firmware triple at 21–23, communication version at 24–25 and an eight-byte session token at 26–33. The app normally follows with clock sync. This integration implements only encrypted authentication.
 
 ### Read and time commands
 
@@ -76,10 +78,28 @@ CMD, RequestBodyFactory and the named response classes provide the following for
 | B1 / 177 READ_SYS_INFO | Empty, buildQuerySysInfoRequestBody | QuerySysInfoResponse.process reads the number at 0–19, protocol at 26–27, firmware as patch, minor, major at 28–30, model at 31–50, rated current at 54, charge mode at 56, schedule at 57–60, voice at 61 and device time at 62–65 when present. |
 | B5 / 181 READ_STATUS | 00, buildReadStatusRequestBody | ReadStatusResponse.process reads state at byte 0. State-specific data follows. |
 | E0 / 224 QUERY_POWER_PERCENT | Empty, queryPowerPercent | QueryPowerControlResponse.process reads port at 0, max amps at 1 and unsigned little-endian output limit in the remaining bytes. This unit returned one byte for the limit. |
+| B8 / 184 READ_TOTAL_CHARGE_CMD | Empty, buildQueryChargeQuantityRequestBody | QueryChargeQuantityResponse.process reads a u32 in 0.01 kWh at 0–3: the energy delivered over the charger's life. |
+| B7 / 183 READ_HISTORY_CHARGE_RECORDER_CMD | 00, buildHistoryChargeRecordRequestBody | HistoryChargeRecordResponse.process: see "Session history" below. |
 | E6 / 230 QUERY_CHARGE_MODE | Empty, queryChargeModeRequestBody | QueryChargeModeResponse.process reads mode at 0. Mode 0 clears the times. Mode 1 reads start hour, minute, end hour, minute at 1–4 and adjusts hours by the local UTC offset. |
 | B0 / 176 SYNC_TIME | Unix seconds u32 followed by one byte equal to 12 plus the local UTC offset in whole hours, buildSyncTimeRequestBody and DateUtils.timeZone | SyncTimeResponse.process reads Unix seconds u32. This changes device time and was omitted. |
 
-ReadStatusResponse maps 00 to idle, 01 connected without charging, 02 waiting, 03 reserved, 04 suspended by EVSE, 05 suspended by EV, 06 charging, 07 pausing, 08 finished with plug still connected, 0E unavailable and 0F fault. The last two have two diagnostic bytes. For charging, processCharging reads a phase flag u8, order u32, energy u16 / 100, voltage u32 / 100 and current u16 / 100. Nonzero phase adds two more voltage/current pairs. Duration u32 and rated current u8 follow when present. This integration reads the state and, while charging, energy, voltage, current and duration.
+ReadStatusResponse maps 00 to idle, 01 connected without charging, 02 waiting, 03 reserved, 04 suspended by EVSE, 05 suspended by EV, 06 charging, 07 pausing, 08 finished with plug still connected, 0E unavailable (named out_of_service here, because "unavailable" is a reserved state in Home Assistant) and 0F fault. The last two have two diagnostic bytes. For charging, processCharging reads a phase flag u8, order u32, energy u16 / 100, voltage u32 / 100 and current u16 / 100. Nonzero phase adds two more voltage/current pairs. Duration u32 and rated current u8 follow when present. This integration reads the state and, while charging, energy, voltage, current and duration.
+
+## Session history
+
+**Verified live on 2026-12-30, read only.** The body starts with a 4-byte header: the body length including this header as u16, then the record count as u16. Each 38-byte record is
+
+| Offset | Field |
+| --- | --- |
+| 0–3 | Sequence number, u32. The app's cloud upload uses it to drop duplicates |
+| 4–5 | Energy, u16 in 0.01 kWh |
+| 6–9 | Four mode bytes, not used here |
+| 10–24 | User id, 15 bytes (RFID card or account). Not read by this integration |
+| 25–28, 29–32 | Start and end, Unix seconds u32 |
+| 33–36 | Duration in seconds, u32 |
+| 37 | Stop reason, u8, not used here |
+
+SessionSyncService reads the list once per connection (AbbBluetoothClient.readChargeSessions calls CDBleClient.historyChargeRecord) and uploads it; no acknowledge or delete command follows, and a second read returned the same records. How many sessions the charger keeps is unknown. The app refuses frames over 1024 bytes, which leaves room for about 25 records. This integration refuses a body that is not exactly the counted number of 38-byte records, skips records without a start and end or dated before 2020 (a clock that was never set), merges the rest into its own log by sequence number and start time, and treats both reads as optional: if the charger refuses or does not answer, the session still returns status and the current limit.
 
 ## Setting the current limit
 
@@ -91,4 +111,4 @@ For encrypted mode, let C and T be the ciphertext and tag from AES-GCM over the 
 FE C0 00 00 26 00 A5 XOR || C[10] || IV[12] || T[16]
 ```
 
-XOR covers all other bytes. A fixed replay frame would be invalid because the token and IV are session-specific. The equivalent legacy layout is FE C0 00 00 02 00 00 XOR || token[8] || 00 || amps. This integration sends only the encrypted form, port 0, 6..32 A and never above the maximum the charger reports.
+XOR covers all other bytes. A fixed replay frame would be invalid because the token and IV are session-specific. The equivalent legacy layout is FE C0 00 00 02 00 00 XOR || token[8] || 00 || amps. This integration sends only the encrypted form, port 0, 6..32 A and never above the maximum the charger reports. After the write it reads E0 again and raises an error when the limit is not the requested one.

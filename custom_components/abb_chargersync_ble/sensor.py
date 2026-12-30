@@ -1,4 +1,4 @@
-"""Sensors. Session values exist only while a car is charging."""
+"""Sensors. Live session values exist only while a car is charging; the history sensors come from the stored log."""
 from __future__ import annotations
 
 from homeassistant.components.sensor import (SensorDeviceClass, SensorEntity, SensorEntityDescription,
@@ -29,7 +29,20 @@ SENSORS = (
                             native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR),
     SensorEntityDescription(key="duration", device_class=SensorDeviceClass.DURATION,
                             native_unit_of_measurement=UnitOfTime.SECONDS),
+    SensorEntityDescription(key="total_energy", device_class=SensorDeviceClass.ENERGY,
+                            state_class=SensorStateClass.TOTAL_INCREASING,
+                            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR),
+    # No state class on the three below: they are sums over the stored log, not meters.
+    SensorEntityDescription(key="last_session_energy", device_class=SensorDeviceClass.ENERGY,
+                            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR),
+    SensorEntityDescription(key="month_energy", device_class=SensorDeviceClass.ENERGY,
+                            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR),
+    SensorEntityDescription(key="last_month_energy", device_class=SensorDeviceClass.ENERGY,
+                            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR),
 )
+# Lists for dashboards, kept short in sessions.py so the recorder accepts them.
+ATTRIBUTES = {"last_session_energy": ("last_session_end", "last_session_duration", "sessions"),
+              "month_energy": ("month_sessions", "monthly")}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ChargerConfigEntry,
@@ -45,3 +58,7 @@ class ChargerSensor(ChargerEntity, SensorEntity):
     @property
     def native_value(self):
         return self.coordinator.data.get(self._key)
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        return {key: self.coordinator.data.get(key) for key in ATTRIBUTES.get(self._key, ())} or None
