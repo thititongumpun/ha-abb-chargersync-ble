@@ -93,7 +93,7 @@ export function render(m, lang, all = false) {
   const months = [...m.monthly].reverse(), top = Math.max(1, ...months.map((x) => Number(x.energy) || 0));
   const bars = months.map((x) => {
     const [year, month] = String(x.month).split("-").map(Number), date = new Date(year, month - 1, 1);
-    return `<div class="bar" title="${esc(date.toLocaleDateString(lang, { month: "long", year: "numeric" }))} · ${esc(t.sessions(x.sessions))}">
+    return `<div class="bar${Number(x.energy) > 0 ? "" : " none"}" title="${esc(date.toLocaleDateString(lang, { month: "long", year: "numeric" }))} · ${esc(t.sessions(x.sessions))}">
       <span>${n(x.energy, 0)}</span><i style="--h:${Math.max(0.03, (Number(x.energy) || 0) / top).toFixed(3)}"></i>
       <em>${esc(date.toLocaleDateString(lang, { month: "short" }))}</em></div>`;
   }).join("");
@@ -164,7 +164,7 @@ const STYLE = `
          align-items: center; gap: 3px; font-size: .72em; color: var(--secondary-text-color); }
   .bar i { width: 100%; height: calc((100% - 36px) * var(--h)); border-radius: 6px 6px 2px 2px;
            background: var(--primary-color); opacity: .85; }
-  .bar em { font-style: normal; }
+  .bar em { font-style: normal; } .bar.none i { opacity: .3; }
   .row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0;
          border-top: 1px solid var(--divider-color); }
   .row:first-child { border-top: 0; padding-top: 0; }

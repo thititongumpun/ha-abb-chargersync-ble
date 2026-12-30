@@ -40,24 +40,28 @@ def summary(log: dict[str, dict], now: datetime) -> dict:
         return datetime.fromtimestamp(stamp, now.tzinfo)
 
     newest = sorted(log.values(), key=lambda s: s["end"], reverse=True)
-    months: dict[str, list[float]] = {}
+    months: dict[int, list[float]] = {}  # keyed by year * 12 + month - 1, so the next month is the next number
     for session in newest:
-        months.setdefault(local(session["end"]).strftime("%Y-%m"), []).append(session["energy"])
+        end = local(session["end"])
+        months.setdefault(end.year * 12 + end.month - 1, []).append(session["energy"])
+    current = now.year * 12 + now.month - 1
 
-    def month(offset: int) -> list[float]:
-        index = now.year * 12 + now.month - 1 - offset
-        return months.get(f"{index // 12}-{index % 12 + 1:02d}", [])
+    def month(index: int) -> list[float]:
+        return months.get(index, [])
 
+    # Every month from the first logged session to this one, also those without charging. Nothing before the
+    # first: the log does not know those months. A session ending just past midnight may lead by one month.
+    span = range(max(current, *months), min(months) - 1, -1)[:MAX_MONTHS] if months else ()
     last = newest[0] if newest else None
     return {
         "last_session_energy": last and last["energy"],
         "last_session_end": last and local(last["end"]),
         "last_session_duration": last and round(last["duration"] / 60),
-        "month_energy": round(sum(month(0)), 2),
-        "month_sessions": len(month(0)),
-        "last_month_energy": round(sum(month(1)), 2),
-        "monthly": [{"month": name, "energy": round(sum(values), 2), "sessions": len(values)}
-                    for name, values in list(months.items())[:MAX_MONTHS]],
+        "month_energy": round(sum(month(current)), 2),
+        "month_sessions": len(month(current)),
+        "last_month_energy": round(sum(month(current - 1)), 2),
+        "monthly": [{"month": f"{i // 12}-{i % 12 + 1:02d}", "energy": round(sum(month(i)), 2), "sessions": len(month(i))}
+                    for i in span],
         "sessions": [{"start": local(s["start"]).strftime("%Y-%m-%d %H:%M"), "end": local(s["end"]).strftime("%Y-%m-%d %H:%M"),
                       "energy": s["energy"], "minutes": round(s["duration"] / 60)} for s in newest[:MAX_LISTED]],
     }

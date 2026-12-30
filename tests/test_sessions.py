@@ -131,3 +131,24 @@ def test_summary_limits_attribute_size():
                  "duration": 60} for i in range(1, 200)], ts(2031, 1, 1))
     result = summary(log, datetime(2031, 1, 1, tzinfo=TZ))
     assert len(result["sessions"]) == 20 and len(result["monthly"]) == 12
+    assert [m["month"] for m in result["monthly"]][::11] == ["2031-01", "2030-02"]  # the newest twelve, to this month
+
+
+def test_monthly_has_a_zero_entry_for_a_month_without_charging():
+    def months(now, *records):
+        log = {}
+        merge(log, p.parse_history(body(*records)), int(now.timestamp()))
+        return [(m["month"], m["energy"], m["sessions"]) for m in summary(log, now)["monthly"]]
+
+    january = record(90, 700, ts(2026, 1, 5, 10, 0), ts(2026, 1, 5, 12, 0))
+    december = record(91, 900, ts(2026, 12, 28, 10, 0), ts(2026, 12, 28, 12, 0))
+    # A gap between two months with sessions.
+    assert months(datetime(2026, 3, 25, tzinfo=TZ), A, january) == [("2026-03", 12.5, 1), ("2026-02", 0, 0), ("2026-01", 7.0, 1)]
+    # The current month before its first session, and across the new year.
+    assert months(datetime(2026, 4, 2, tzinfo=TZ), A) == [("2026-04", 0, 0), ("2026-03", 12.5, 1)]
+    assert months(datetime(2027, 1, 2, tzinfo=TZ), december) == [("2027-01", 0, 0), ("2026-12", 9.0, 1)]
+    # Nothing is invented before the first logged session: the log does not know those months.
+    assert months(datetime(2026, 12, 30, tzinfo=TZ), december) == [("2026-12", 9.0, 1)]
+    # A session that ends just after midnight on the last day belongs to the next month, which then leads.
+    late = record(92, 300, ts(2026, 3, 31, 22, 0), ts(2026, 4, 1, 0, 10))
+    assert months(datetime(2026, 3, 31, 23, 30, tzinfo=TZ), late, D) == [("2026-04", 3.0, 1), ("2026-03", 0, 0), ("2026-02", 5.0, 1)]

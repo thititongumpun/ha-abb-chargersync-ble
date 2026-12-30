@@ -60,7 +60,7 @@ The integration ships its own card and loads it for you. Edit a dashboard, add a
 type: custom:abb-charger-card
 ```
 
-It finds the charger by itself and shows the status, a slider for the current limit, live values while a car is charging, this month and last month, a bar for each month that had a session and the latest sessions. Text is English or Thai, following the language of the signed-in Home Assistant user.
+It finds the charger by itself and shows the status, a slider for the current limit, live values while a car is charging, this month and last month, a bar per month and the latest sessions. The bars run from the month of the first logged session to the current month, twelve at most; a month without charging shows 0. Power, current and voltage appear only while a car is charging. Text is English or Thai, following the language of the signed-in Home Assistant user.
 
 | Option | Use |
 | --- | --- |

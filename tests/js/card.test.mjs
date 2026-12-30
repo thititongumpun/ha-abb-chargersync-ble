@@ -24,7 +24,8 @@ test("idle: no live values, history and monthly summary shown", () => {
   assert.match(html, /09:00–15:30 · 6 h 30 min/);
   assert.equal(html.match(/class="row"/g).length, 5);
   assert.match(html, /Show all 7/);
-  assert.equal(html.match(/class="bar"/g).length, 6);
+  assert.equal(html.match(/class="bar[ "]/g).length, 12);
+  assert.equal(html.match(/class="bar none"[^>]*>\s*<span>0</g).length, 1); // the month without charging
   assert.equal(render(m, "en", true).match(/class="row"/g).length, 7);
 });
 

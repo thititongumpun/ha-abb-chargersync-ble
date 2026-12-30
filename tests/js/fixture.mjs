@@ -12,7 +12,9 @@ export const SESSIONS = [
 ].map(([start, end, energy, minutes]) => ({ start, end, energy, minutes }));
 
 export const MONTHLY = [["2026-03", 138.9, 5], ["2026-02", 162.4, 6], ["2026-01", 121.0, 4], ["2025-12", 187.3, 7],
-  ["2025-11", 96.5, 3], ["2025-10", 143.2, 5]].map(([month, energy, sessions]) => ({ month, energy, sessions }));
+  ["2025-11", 96.5, 3], ["2025-10", 143.2, 5], ["2025-09", 0, 0], ["2025-08", 58.1, 2], ["2025-07", 110.7, 4],
+  ["2025-06", 131.5, 5], ["2025-05", 174.9, 6], ["2025-04", 89.3, 3],
+].map(([month, energy, sessions]) => ({ month, energy, sessions }));
 
 export function fakeHass({ language = "en", charging = false } = {}) {
   const values = {
