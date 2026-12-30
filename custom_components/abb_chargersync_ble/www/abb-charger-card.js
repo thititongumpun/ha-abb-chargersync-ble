@@ -67,6 +67,9 @@ export function model(hass, config) {
     total: num("total_energy"), last: num("last_session_energy"), month: num("month_energy"),
     monthSessions: st("month_energy")?.attributes.month_sessions ?? 0, lastMonth: num("last_month_energy"),
     monthly: list(st("month_energy")?.attributes.monthly), sessions: list(st("last_session_energy")?.attributes.sessions),
+    // Costs exist when a price per kWh is set in the integration's options; the unit is Home Assistant's currency.
+    monthCost: num("month_cost"), lastMonthCost: num("last_month_cost"), lastCost: num("last_session_cost"),
+    currency: unit("month_cost", ""),
     units: { voltage: unit("voltage", "V"), current: unit("current", "A"), energy: unit("energy", "kWh"),
              total: unit("total_energy", "kWh"), last: unit("last_session_energy", "kWh"),
              month: unit("month_energy", "kWh"), lastMonth: unit("last_month_energy", "kWh") },
@@ -85,6 +88,16 @@ export function render(m, lang, all = false) {
   // Number() first: a value that is not a number must come out as a dash, never as markup.
   const n = (value, digits = 1) => (value === null || !Number.isFinite(Number(value)) ? "–"
     : Number(value).toLocaleString(lang, { maximumFractionDigits: digits }));
+  // An amount in the currency, "" when there is none. A unit that is no currency code is put after the number.
+  const money = (value) => {
+    if (value === null || value === undefined || !Number.isFinite(Number(value)) || !m.currency) return "";
+    try {
+      return Number(value).toLocaleString(lang, { style: "currency", currency: m.currency, currencyDisplay: "narrowSymbol" });
+    } catch {
+      return `${n(value, 2)} ${m.currency}`;
+    }
+  };
+  const both = (...parts) => parts.filter(Boolean).join(" · ");
   const tone = TONE[m.state] || "wait";
   const stat = (label, value, unit, sub = "") => `<div class="stat"><div class="label">${esc(label)}</div>
     <div class="value">${n(value, 2)}<small>${esc(unit)}</small></div><div class="sub">${esc(sub)}</div></div>`;
@@ -93,7 +106,7 @@ export function render(m, lang, all = false) {
   const months = [...m.monthly].reverse(), top = Math.max(1, ...months.map((x) => Number(x.energy) || 0));
   const bars = months.map((x) => {
     const [year, month] = String(x.month).split("-").map(Number), date = new Date(year, month - 1, 1);
-    return `<div class="bar${Number(x.energy) > 0 ? "" : " none"}" title="${esc(date.toLocaleDateString(lang, { month: "long", year: "numeric" }))} · ${esc(t.sessions(x.sessions))}">
+    return `<div class="bar${Number(x.energy) > 0 ? "" : " none"}" title="${esc(both(date.toLocaleDateString(lang, { month: "long", year: "numeric" }), t.sessions(x.sessions), money(x.cost)))}">
       <span>${n(x.energy, 0)}</span><i style="--h:${Math.max(0.03, (Number(x.energy) || 0) / top).toFixed(3)}"></i>
       <em>${esc(date.toLocaleDateString(lang, { month: "short" }))}</em></div>`;
   }).join("");
@@ -102,7 +115,7 @@ export function render(m, lang, all = false) {
     const start = String(s.start), end = String(s.end);
     const day = new Date(start.replace(" ", "T")).toLocaleDateString(lang, { day: "numeric", month: "short" });
     return `<div class="row"><div><b>${esc(day)}</b><span>${esc(start.slice(11))}–${esc(end.slice(11))} · ${esc(span(Number(s.minutes) || 0, t))}</span></div>
-      <div class="kwh">${n(s.energy, 2)}<small>kWh</small></div></div>`;
+      <div class="kwh">${n(s.energy, 2)}<small>kWh</small>${money(s.cost) ? `<span>${esc(money(s.cost))}</span>` : ""}</div></div>`;
   }).join("");
   const toggle = m.sessions.length > SHOWN
     ? `<button class="more">${esc(all ? t.less : t.more(m.sessions.length))}</button>` : "";
@@ -121,9 +134,9 @@ export function render(m, lang, all = false) {
       <input type="range" min="${Number(m.min)}" max="${Number(m.max)}" step="1" value="${m.limit ?? m.max}"
         ${m.limit === null ? "disabled" : ""} aria-label="${esc(t.limit)}"></div>` : ""}
     <div class="stats">
-      ${stat(t.month, m.month, m.units.month, m.month === null ? "" : t.sessions(Number(m.monthSessions) || 0))}
-      ${stat(t.last_month, m.lastMonth, m.units.lastMonth)}
-      ${stat(t.last, m.last, m.units.last, m.sessions[0] ? span(Number(m.sessions[0].minutes) || 0, t) : "")}
+      ${stat(t.month, m.month, m.units.month, both(m.month === null ? "" : t.sessions(Number(m.monthSessions) || 0), money(m.monthCost)))}
+      ${stat(t.last_month, m.lastMonth, m.units.lastMonth, money(m.lastMonthCost))}
+      ${stat(t.last, m.last, m.units.last, both(m.sessions[0] ? span(Number(m.sessions[0].minutes) || 0, t) : "", money(m.lastCost)))}
       ${stat(t.lifetime, m.total, m.units.total)}
     </div>
     ${bars ? `<div class="title">${esc(t.monthly)}</div><div class="bars">${bars}</div>` : ""}
@@ -169,7 +182,7 @@ const STYLE = `
          border-top: 1px solid var(--divider-color); }
   .row:first-child { border-top: 0; padding-top: 0; }
   .row span { display: block; font-size: .82em; color: var(--secondary-text-color); }
-  .kwh { font-weight: 600; white-space: nowrap; }
+  .kwh { font-weight: 600; white-space: nowrap; text-align: right; } .kwh span { font-weight: 400; }
   .more { background: none; border: 0; padding: 4px 0; color: var(--primary-color); font: inherit; font-weight: 500;
           cursor: pointer; justify-self: start; }
   .empty { color: var(--secondary-text-color); padding: 8px 0; }

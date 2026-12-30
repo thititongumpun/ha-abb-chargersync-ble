@@ -2,7 +2,7 @@
 const DEVICE = "dev1";
 const KEYS = { state: "sensor", limit: "number", max_current: "sensor", voltage: "sensor", current: "sensor", power: "sensor",
   energy: "sensor", duration: "sensor", total_energy: "sensor", last_session_energy: "sensor", month_energy: "sensor",
-  last_month_energy: "sensor" };
+  last_month_energy: "sensor", last_session_cost: "sensor", month_cost: "sensor", last_month_cost: "sensor" };
 
 export const SESSIONS = [
   ["2026-03-20 09:00", "2026-03-20 15:30", 30.0, 390], ["2026-03-14 22:10", "2026-03-15 04:40", 41.2, 390],
@@ -16,8 +16,12 @@ export const MONTHLY = [["2026-03", 138.9, 5], ["2026-02", 162.4, 6], ["2026-01"
   ["2025-06", 131.5, 5], ["2025-05", 174.9, 6], ["2025-04", 89.3, 3],
 ].map(([month, energy, sessions]) => ({ month, energy, sessions }));
 
-export function fakeHass({ language = "en", charging = false } = {}) {
+/** `price` 0 stands for an integration without a price: the cost sensors are unknown and the lists carry no cost. */
+export function fakeHass({ language = "en", charging = false, price = 4.2 } = {}) {
+  const cost = (energy) => (price ? Math.round(energy * price * 100) / 100 : "unknown");
+  const priced = (items) => (price ? items.map((item) => ({ ...item, cost: cost(item.energy) })) : items);
   const values = {
+    last_session_cost: cost(30.0), month_cost: cost(138.9), last_month_cost: cost(162.4),
     state: charging ? "charging" : "idle", limit: 32, max_current: 32, total_energy: 1234.56, last_session_energy: 30.0,
     month_energy: 138.9, last_month_energy: 162.4,
     voltage: charging ? 231 : "unknown", current: charging ? 30.1 : "unknown", power: charging ? 6953 : "unknown",
@@ -25,7 +29,9 @@ export function fakeHass({ language = "en", charging = false } = {}) {
   };
   const attributes = {
     limit: { min: 6, max: 32, step: 1 }, power: { unit_of_measurement: "W" },
-    month_energy: { month_sessions: 5, monthly: MONTHLY }, last_session_energy: { sessions: SESSIONS },
+    month_energy: { month_sessions: 5, monthly: priced(MONTHLY) }, last_session_energy: { sessions: priced(SESSIONS) },
+    last_session_cost: { unit_of_measurement: "THB" }, month_cost: { unit_of_measurement: "THB" },
+    last_month_cost: { unit_of_measurement: "THB" },
   };
   const hass = { language, entities: {}, states: {}, devices: { [DEVICE]: { name: "ABB charger" } }, calls: [] };
   for (const [key, domain] of Object.entries(KEYS)) {

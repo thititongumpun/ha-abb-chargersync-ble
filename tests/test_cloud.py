@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -32,6 +33,32 @@ class Session:
     def request(self, method, url, **kw):
         self.calls.append((method, url, kw))
         return self.response
+
+
+class Pages(Session):
+    """One canned (status, body) per request, the last one repeated."""
+
+    def __init__(self, *pages):
+        self.pages, self.calls = list(pages), []
+
+    def request(self, method, url, **kw):
+        self.calls.append((method, url, kw))
+        return Response(*(self.pages.pop(0) if len(self.pages) > 1 else self.pages[0]))
+
+
+TZ = timezone(timedelta(hours=7))
+
+
+def ts(*args):
+    return int(datetime(*args, tzinfo=TZ).timestamp())
+
+
+def row(start, stop, energy=12500, duration=3600):
+    return {"orderId": "x", "startTime": start, "stopTime": stop, "energy": energy, "duration": duration, "cost": 52.5}
+
+
+def page(*rows, more=None):
+    return 200, {"data": list(rows), "meta": {"page": 0, "per_page": 100, "links": {"prev": None, "next": more}}}
 
 
 def call(coro):
@@ -97,3 +124,57 @@ def test_errors_do_not_leak_the_reply():
     with pytest.raises(cloud.CloudError) as err:
         call(cloud.credentials(Session(body=secret), "Bearer abc", 7, "TESTUNIT"))
     assert KEY not in str(err.value) and "OTHERUNIT" not in str(err.value)
+
+
+def test_price():
+    session = Session(body={"averagePrice": "4.20", "open": 1, "currencyType": 39, "onPeakPrice": "0.00"})
+    assert call(cloud.price(session, "Bearer abc", 7)) == 4.2
+    assert session.calls[0][:2] == ("GET", "https://abb-user.chargedot.com/api/v2/devices/7/price")
+    for unset in ({"averagePrice": "0.00"}, {"averagePrice": ""}, {"averagePrice": None}, {}, {"averagePrice": "nan"},
+                  {"averagePrice": "inf"}, {"averagePrice": "-1"}):
+        assert call(cloud.price(Session(body=unset), "Bearer abc", 7)) is None
+    for bad in ([], None, {"averagePrice": "cheap"}, {"averagePrice": [1]}):
+        with pytest.raises(cloud.CloudError):
+            call(cloud.price(Session(body=bad), "Bearer abc", 7))
+
+
+def test_sessions_reads_every_page_in_the_given_time_zone():
+    pages = Pages(page(row("2026-03-20 09:00:00", "2026-03-20 15:30:00", 30000, 23400), more="next"),
+                  page(row("2026-02-03 10:00:00", "2026-02-03 11:00:00", 5004)))
+    assert call(cloud.sessions(pages, "Bearer abc", 7, TZ)) == [
+        {"start": ts(2026, 3, 20, 9), "end": ts(2026, 3, 20, 15, 30), "duration": 23400, "energy": 30.0},
+        {"start": ts(2026, 2, 3, 10), "end": ts(2026, 2, 3, 11), "duration": 3600, "energy": 5.0}]
+    assert [c[0] for c in pages.calls] == ["GET", "GET"]
+    first, second = (c[1] for c in pages.calls)
+    assert first.startswith("https://abb-user.chargedot.com/api/v2/devices/7/sessions?page=0&per_page=100&startTime=")
+    assert "page=1&" in second and " " not in first and "%20" in first  # the cloud refuses a query without both times
+    assert pages.calls[0][2]["headers"]["Authorization"] == "Bearer abc"
+
+
+def test_sessions_skip_rows_that_make_no_sense():
+    good = row("2026-03-20 09:00:00", "2026-03-20 15:30:00")
+    rows = [good, row("2026-03-21 09:00:00", "2026-03-21 08:00:00"), row("2019-03-20 09:00:00", "2019-03-20 15:30:00"),
+            row("yesterday", "2026-03-20 15:30:00"), row("2026-03-22 09:00:00", "2026-03-22 10:00:00", energy="much"),
+            row("2026-03-23 09:00:00", "2026-03-23 10:00:00", energy=-5), {"startTime": "2026-03-24 09:00:00"}, "row", None,
+            row("2026-03-25 09:00:00", "2026-03-25 10:00:00", duration=None)]
+    assert [r["start"] for r in call(cloud.sessions(Pages(page(*rows)), "Bearer abc", 7, TZ))] == [ts(2026, 3, 20, 9)]
+
+
+def test_sessions_are_all_or_nothing_and_a_refused_query_is_not_a_wrong_password():
+    one = page(row("2026-03-20 09:00:00", "2026-03-20 15:30:00"), more="next")
+    with pytest.raises(cloud.CloudAuthError):  # another sign-in ended this one between two pages
+        call(cloud.sessions(Pages(one, (401, {})), "Bearer abc", 7, TZ))
+    with pytest.raises(cloud.CloudError) as err:
+        call(cloud.sessions(Pages((400, {})), "Bearer abc", 7, TZ))
+    assert not isinstance(err.value, cloud.CloudAuthError)
+    for bad in ({}, [], {"data": 5, "meta": {"links": {}}}, None):
+        with pytest.raises(cloud.CloudError):
+            call(cloud.sessions(Pages((200, bad)), "Bearer abc", 7, TZ))
+
+
+def test_sessions_stop_at_the_page_limit_and_at_an_empty_page():
+    endless = Pages(page(row("2026-03-20 09:00:00", "2026-03-20 15:30:00"), more="next"))
+    call(cloud.sessions(endless, "Bearer abc", 7, TZ))
+    assert len(endless.calls) == 10
+    empty = Pages(page(more="next"))
+    assert call(cloud.sessions(empty, "Bearer abc", 7, TZ)) == [] and len(empty.calls) == 1

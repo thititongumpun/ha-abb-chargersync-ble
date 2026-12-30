@@ -61,3 +61,10 @@ Tests run without Home Assistant installed (same trick as `ha-carlinko/tests/con
 ## Left to the builder
 
 Entity naming and icons, translation text (English and Thai), CI details.
+
+## Added after release: history and price from the cloud (owner, 2026-12-30)
+
+- **Why:** the charger's own list holds only its latest sessions, so the month of installation was short, and the price the owner set in the app is not on the charger at all. The cloud has both.
+- **What:** each sign-in (setup, re-authentication, "Reconfigure") also fetches every session and the average price, once. Sessions go into the stored log, keyed by start time so a session known from Bluetooth and the cloud counts once. The price becomes an option the owner can edit; cost sensors and the card show energy times that price in Home Assistant's currency.
+- **Approaches considered:** (1) poll the cloud in the background: refused, because it needs a stored password or token and one sign-in ends another, which would fight the phone app; (2) import once at sign-in: chosen; (3) store a cost per session: left out, one price is what the owner asked for and a price change re-pricing the past is accepted.
+- **Limits:** cloud times are read as Home Assistant's time zone; only the average price is used; a failed history fetch does not stop the sign-in and is reported.

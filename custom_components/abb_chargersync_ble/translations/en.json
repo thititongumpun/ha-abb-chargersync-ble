@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Sign in to ChargerSync",
-        "description": "Used once to fetch your charger's Bluetooth key. The password is not stored. Keep the ChargerSync phone app closed, and the charger within Bluetooth range of Home Assistant.",
+        "description": "Fetches your charger's Bluetooth key, its charging history and the price per kWh you set in the app. The password is used for this one sign-in and not stored. The phone app may ask you to sign in again afterwards. Keep the ChargerSync phone app closed, and the charger within Bluetooth range of Home Assistant.",
         "data": {
           "email": "E-mail",
           "password": "Password"
@@ -28,17 +28,21 @@
       "unsupported_mode": "This charger does not advertise the encrypted Bluetooth mode this integration supports.",
       "wrong_account": "This account does not own the charger.",
       "cannot_connect": "Could not fetch the charger's key from the ChargerSync cloud. Try again.",
-      "reauth_successful": "The charger's key was updated."
+      "reauth_successful": "The charger's key was updated.",
+      "reconfigure_successful": "The charger's key, charging history and price were fetched again.",
+      "import_failed": "The charger's key was updated, but the charging history could not be fetched from the ChargerSync cloud. Try again later."
     }
   },
   "options": {
     "step": {
       "init": {
         "data": {
-          "scan_interval": "Seconds between readings"
+          "scan_interval": "Seconds between readings",
+          "price": "Price per kWh"
         },
         "data_description": {
-          "scan_interval": "Each reading connects for a few seconds. The phone app cannot connect during that time."
+          "scan_interval": "Each reading connects for a few seconds. The phone app cannot connect during that time.",
+          "price": "In Home Assistant's currency. Used for the cost sensors; leave empty for none. Signing in again replaces it with the price set in the phone app."
         }
       }
     }
@@ -95,6 +99,15 @@
       },
       "last_month_energy": {
         "name": "Energy last month"
+      },
+      "last_session_cost": {
+        "name": "Last session cost"
+      },
+      "month_cost": {
+        "name": "Cost this month"
+      },
+      "last_month_cost": {
+        "name": "Cost last month"
       }
     }
   }

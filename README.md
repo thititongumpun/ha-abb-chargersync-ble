@@ -1,6 +1,6 @@
 # ABB ChargerSync Bluetooth for Home Assistant
 
-Read an ABB / ChargeDot wallcharger, set its charging current limit and keep its charging history in Home Assistant, over Bluetooth. For chargers that have **Bluetooth only**: no Wi-Fi, no Ethernet, shown as offline in the ChargerSync cloud, and so out of reach of the cloud-based integrations.
+Read an ABB / ChargeDot wallcharger, set its charging current limit and keep its charging history and cost in Home Assistant, over Bluetooth. For chargers that have **Bluetooth only**: no Wi-Fi, no Ethernet, shown as offline in the ChargerSync cloud, and so out of reach of the cloud-based integrations.
 
 Unofficial. Not affiliated with, endorsed by or supported by ABB or ChargeDot. Use at your own risk.
 
@@ -15,6 +15,7 @@ Unofficial. Not affiliated with, endorsed by or supported by ABB or ChargeDot. U
 | Lifetime energy | The charger's own kWh counter. It has the right type for the Energy dashboard; whether it moves during a charge or only at the end has not been observed yet |
 | Last session energy | Carries a list of the 20 most recent sessions (start, end, kWh, minutes) |
 | Energy this month, Energy last month | "This month" also carries the session count and a 12-month summary |
+| Cost this month, Cost last month, Last session cost | Energy times the price per kWh in the options; unknown without a price |
 
 ## Tested on
 
@@ -28,7 +29,7 @@ Not tested yet: any value while a car is charging (these follow the phone app's 
 
 - Home Assistant 2025.8 or newer (tested on 2026.12) with a working [Bluetooth](https://www.home-assistant.io/integrations/bluetooth/) adapter or an ESPHome Bluetooth proxy in range of the charger. It must allow active connections.
 - The charger already added to your account in the ChargerSync phone app.
-- Your ChargerSync e-mail and password, typed once during setup.
+- Your ChargerSync e-mail and password, typed during setup. They are used for that one sign-in and not stored.
 
 ## Install
 
@@ -42,11 +43,19 @@ By hand: copy `custom_components/abb_chargersync_ble` into your `config/custom_c
 2. Settings → Devices & services → Add integration → **ABB ChargerSync Bluetooth**.
 3. Sign in with your ChargerSync e-mail and password. If the account has several chargers, pick one.
 
-Under the integration's **Configure** button you can change how often it reads the charger (default every 5 minutes, 30 seconds to 1 hour).
+Under the integration's **Configure** button you can change how often it reads the charger (default every 5 minutes, 30 seconds to 1 hour) and the price per kWh used for the cost sensors.
 
 ## Charging history and monthly summary
 
-The charger may keep only its most recent sessions (how many is not known). Every reading copies the finished ones into a log that Home Assistant stores (up to 1000 sessions), so the history keeps growing from the day you install this. Months are counted by the day a session ended, in Home Assistant's time zone. Removing the integration deletes the log.
+The charger keeps only its most recent sessions. Every reading copies the finished ones into a log that Home Assistant stores (up to 1000 sessions). Months are counted by the day a session ended, in Home Assistant's time zone. Removing the integration deletes the log.
+
+**History from before you installed this.** The ChargerSync cloud holds every session the phone app has uploaded. When you sign in during setup, the integration fetches that list once and puts it into the same log, so the monthly figures are complete from the first day. A session known from both Bluetooth and the cloud counts once. To fetch it again later, or to fetch it for a charger you set up with an older version, open the integration's entry, choose **⋮ → Reconfigure** and sign in again.
+
+- The cloud is contacted only while you sign in. There is no background connection to it.
+- The cloud gives session times without a time zone. They are read as Home Assistant's time zone.
+- ChargerSync allows one sign-in per account at a time, so the phone app may ask you to sign in again afterwards.
+
+**Cost.** The same sign-in reads the price per kWh you set in the phone app and stores it as an option, which you can change under **Configure**. With a price, three more sensors work: cost this month, cost last month and cost of the last session, in Home Assistant's currency. Cost is energy times that one price, for every session: changing the price re-prices past months too, and peak or off-peak prices from the app are not used.
 
 Session times come from the charger's own clock. This integration does not set that clock; the phone app does when it connects. Sessions dated before 2020 or more than a day in the future are left out.
 
@@ -60,7 +69,7 @@ The integration ships its own card and loads it for you. Edit a dashboard, add a
 type: custom:abb-charger-card
 ```
 
-It finds the charger by itself and shows the status, a slider for the current limit, live values while a car is charging, this month and last month, a bar per month and the latest sessions. The bars run from the month of the first logged session to the current month, twelve at most; a month without charging shows 0. Power, current and voltage appear only while a car is charging. Text is English or Thai, following the language of the signed-in Home Assistant user.
+It finds the charger by itself and shows the status, a slider for the current limit, live values while a car is charging, this month and last month, a bar per month and the latest sessions, each with its cost when a price is set. The bars run from the month of the first logged session to the current month, twelve at most; a month without charging shows 0. Power, current and voltage appear only while a car is charging. Text is English or Thai, following the language of the signed-in Home Assistant user.
 
 | Option | Use |
 | --- | --- |
@@ -72,7 +81,7 @@ If the card type is unknown right after an update, reload the browser page once.
 
 ## How it works, and what it stores
 
-The charger only talks to a client that holds its Bluetooth key. The ChargerSync cloud hands that key to the account that owns the charger; the phone app fetches it the same way. During setup this integration signs in, fetches the key for the charger you picked, and stores in Home Assistant: the charger's number, its Bluetooth address, your numeric account id, the key, and later the log of charging sessions. **Your password and login tokens are not stored.** After setup nothing is sent to the cloud.
+The charger only talks to a client that holds its Bluetooth key. The ChargerSync cloud hands that key to the account that owns the charger; the phone app fetches it the same way. During setup this integration signs in, fetches the key for the charger you picked, the list of past charging sessions and the price per kWh, and stores in Home Assistant: the charger's number, its Bluetooth address, your numeric account id, the key, the price, and the log of charging sessions (start, end, duration and energy of each; nothing else from the cloud's records). **Your password and login tokens are not stored.** After that nothing is sent to the cloud, until you choose to sign in again.
 
 Each reading is one short Bluetooth connection: connect, authenticate, read, disconnect. Between readings the charger is free for the phone app. While the phone app is connected, Home Assistant cannot read the charger and the entities become unavailable until the next successful reading.
 

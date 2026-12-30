@@ -28,7 +28,7 @@ B = record(102, 3000, ts(2026, 3, 20, 9, 0), ts(2026, 3, 20, 15, 30))
 C = record(103, 800, ts(2026, 2, 28, 22, 0), ts(2026, 3, 1, 1, 0))  # ends in March local time
 D = record(104, 500, ts(2026, 2, 3, 10, 0), ts(2026, 2, 3, 11, 0))
 NOW = ts(2026, 3, 25)
-A_KEY = f"101:{ts(2026, 3, 10, 0, 15)}"
+A_KEY = str(ts(2026, 3, 10, 0, 15))  # the log is keyed by start time
 
 
 def test_parse_total():
@@ -64,7 +64,7 @@ def test_merge_keeps_what_the_charger_forgot():
     assert merge(log, p.parse_history(body(A, B)), NOW) is True
     assert merge(log, p.parse_history(body(A, B)), NOW) is False  # same reply again: nothing new
     assert merge(log, p.parse_history(body(B, C)), NOW) is True   # the charger dropped A; we keep it
-    assert sorted(key.split(":")[0] for key in log) == ["101", "102", "103"]
+    assert sorted(log) == sorted(str(ts(*day)) for day in ((2026, 3, 10, 0, 15), (2026, 3, 20, 9, 0), (2026, 2, 28, 22, 0)))
     assert log[A_KEY] == {"start": ts(2026, 3, 10, 0, 15), "end": ts(2026, 3, 10, 8, 45), "duration": 30600, "energy": 12.5}
 
 
@@ -88,13 +88,16 @@ def test_merge_caps_the_log():
     log = {}
     records = [{"seq": i, "energy": 1.0, "start": i, "end": i + 1, "duration": 1} for i in range(1, 1100)]
     assert merge(log, records, NOW) is True
-    assert len(log) == 1000 and "1:1" not in log and "1099:1099" in log
+    assert len(log) == 1000 and "1" not in log and "1099" in log
     assert merge(log, records[:5], NOW) is False  # too old to keep: nothing changed, nothing to save
 
 
 def test_restore_drops_what_is_not_a_session():
     good = {"start": 1, "end": 2, "duration": 1, "energy": 1.5}
-    assert restore({"5:1": good, "5": good, "6:1": {"start": 1}, "7:1": "x"}) == {"5:1": good}
+    assert restore({"5:1": good, "6:1": {"start": 1}, "7:1": "x", "8": {**good, "start": "1"}}) == {"1": good}
+    # A log written before sessions were keyed by start time keeps its sessions.
+    other = {"start": 50, "end": 60, "duration": 10, "energy": 2.0}
+    assert restore({"101:1": good, "102:50": other}) == {"1": good, "50": other}
     assert restore(None) == {} and restore([1]) == {}
 
 
@@ -152,3 +155,32 @@ def test_monthly_has_a_zero_entry_for_a_month_without_charging():
     # A session that ends just after midnight on the last day belongs to the next month, which then leads.
     late = record(92, 300, ts(2026, 3, 31, 22, 0), ts(2026, 4, 1, 0, 10))
     assert months(datetime(2026, 3, 31, 23, 30, tzinfo=TZ), late, D) == [("2026-04", 3.0, 1), ("2026-03", 0, 0), ("2026-02", 5.0, 1)]
+
+
+def test_the_same_session_from_bluetooth_and_from_the_cloud_is_one_session():
+    cloud_row = {"start": ts(2026, 3, 10, 0, 15), "end": ts(2026, 3, 10, 8, 45), "duration": 30600, "energy": 12.5}
+    older = {"start": ts(2025, 11, 2, 20, 0), "end": ts(2025, 11, 2, 23, 0), "duration": 10800, "energy": 20.0}
+    # Bluetooth first, then the import.
+    log = {}
+    merge(log, p.parse_history(body(A, B)), NOW)
+    assert merge(log, [cloud_row, older], NOW) is True and len(log) == 3
+    # The import first, then every later Bluetooth reading of what the charger still holds.
+    log = {}
+    merge(log, [cloud_row, older], NOW)
+    assert merge(log, p.parse_history(body(A)), NOW) is False and len(log) == 2
+    assert merge(log, p.parse_history(body(A, B)), NOW) is True and len(log) == 3
+
+
+def test_summary_with_a_price_adds_costs():
+    log = {}
+    merge(log, p.parse_history(body(A, B, C, D)), NOW)
+    now = datetime(2026, 3, 25, 21, 0, tzinfo=TZ)
+    result = summary(log, now, 4.2)
+    assert result["last_session_cost"] == 126.0  # 30 kWh
+    assert result["month_cost"] == pytest.approx(50.5 * 4.2) and result["last_month_cost"] == 21.0
+    assert result["monthly"][0] == {"month": "2026-03", "energy": 50.5, "sessions": 3, "cost": 212.1}
+    assert result["sessions"][0]["cost"] == 126.0 and result["sessions"][1]["cost"] == 52.5
+    for no_price in (summary(log, now), summary(log, now, 0)):
+        assert no_price["month_cost"] is None and no_price["last_session_cost"] is None and no_price["last_month_cost"] is None
+        assert "cost" not in no_price["monthly"][0] and "cost" not in no_price["sessions"][0]
+    assert summary({}, now, 4.2)["last_session_cost"] is None and summary({}, now, 4.2)["month_cost"] == 0

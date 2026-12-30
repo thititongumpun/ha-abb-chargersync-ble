@@ -101,6 +101,20 @@ ReadStatusResponse maps 00 to idle, 01 connected without charging, 02 waiting, 0
 
 SessionSyncService reads the list once per connection (AbbBluetoothClient.readChargeSessions calls CDBleClient.historyChargeRecord) and uploads it; no acknowledge or delete command follows, and a second read returned the same records. How many sessions the charger keeps is unknown. The app refuses frames over 1024 bytes, which leaves room for about 25 records. This integration refuses a body that is not exactly the counted number of 38-byte records, skips records without a start and end or dated before 2020 (a clock that was never set), merges the rest into its own log by sequence number and start time, and treats both reads as optional: if the charger refuses or does not answer, the session still returns status and the current limit.
 
+## History and price in the cloud
+
+Not Bluetooth, but the only source for two things the charger does not hold. Both are read once, with the token of the sign-in that fetches the key. Seen on one account; only `GET` was tried.
+
+| Request | Reply |
+| --- | --- |
+| `GET api/v2/devices/{id}/price` | The "energy plan" set in the app: `averagePrice` (a decimal as text), `onPeakPrice`, `midPeakPrice`, `offPeakPrice` with their start and end times, `open`, `currencyType` (an internal number; `GET api/v2/currencies` maps it to a name and a symbol, not to an ISO code). The app has no Bluetooth command for a price: it lives in the cloud only |
+| `GET api/v2/devices/{id}/sessions?page=0&per_page=100&startTime=…&endTime=…` | `data`: sessions, newest first, with `startTime` and `stopTime` (`YYYY-MM-DD HH:MM:SS`, no zone), `duration` in seconds, `energy` in Wh and `cost`. `meta.links.next` is empty on the last page |
+
+- Both times are required, in the same format with the space sent as `%20`. Without them the reply is HTTP 400.
+- The start time and duration of a session matched the charger's own Bluetooth record to the second, read in the local time zone. The sum of all sessions matched the lifetime counter (command B8) to within 0.2 kWh.
+- The cloud held every session since the charger was first used. The charger's own list (command B7) held only a few of the same month.
+- A new sign-in makes the previous token answer HTTP 401: one session per account.
+
 ## Setting the current limit
 
 **Verified live in encrypted mode on 2026-12-30, charger idle, no car plugged in.** The limit was changed from 32 A to 17 A and back. Each session read the limit with E0 before and after the C0 write, and the charger returned result 0. Not tested: setting while charging, values below 6 A, the legacy form. There is no C0 read in this flow. The slider coroutine in LoadBalanceFragment.onViewCreated skips its initial event, calls PowerControl.setPort(0) and setOutputCurrent with the slider integer, then writePowerControl. AbbBluetoothClient.writePowerControl calls CDBleClient.powerControl and RequestBodyFactory.buildPowerControlRequestBody. The body is 00 || amps:u8, so 17 A is 00 11 and 32 A is 00 20. The UI also has a below-6 correction in powerControlListener. This integration does not perform it.

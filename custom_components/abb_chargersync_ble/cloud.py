@@ -1,10 +1,16 @@
-"""ChargerSync cloud, used once at setup to fetch the charger's Bluetooth key. No Home Assistant imports.
+"""ChargerSync cloud, used only while the owner signs in: the charger's Bluetooth key, the charging history and
+the price set in the app. No Home Assistant imports.
 
 Error messages never include the reply, the URL or the account.
 """
 from __future__ import annotations
 
+import math
+from datetime import datetime, tzinfo
+
 import aiohttp
+
+from .protocol import CLOCK_SET
 
 API = "https://abb-user.chargedot.com/"
 APP_VERSION = "3.6.0"
@@ -12,6 +18,9 @@ APP_VERSION = "3.6.0"
 CLIENT_ID = "3710400e-1c02-4175-84ea-40a227c0dcf6"
 CLIENT_SECRET = "f1a6d022-8a8e-453c-862e-ba0d3c5b4521"
 TIMEOUT = aiohttp.ClientTimeout(total=20)
+# The session list wants both times, written with %20 as the app does; these bounds take in everything.
+EVER = "startTime=2000-01-01%2000:00:00&endTime=2100-01-01%2000:00:00"
+PER_PAGE, MAX_PAGES = 100, 10  # newest first, so this is the newest 1000 sessions: as many as the log keeps
 
 
 class CloudError(Exception):
@@ -30,7 +39,8 @@ async def _call(session: aiohttp.ClientSession, method: str, path: str, auth: st
         # No redirects: the password and token must only ever go to this host.
         async with session.request(method, API + path, headers=headers, timeout=TIMEOUT,
                                    allow_redirects=False, **kw) as response:
-            if response.status in (400, 401, 403):
+            # 400 means a wrong password only where the password is sent; elsewhere it is a refused query.
+            if response.status in (401, 403) or (response.status == 400 and auth is None):
                 raise CloudAuthError("sign-in refused")
             if response.status != 200:
                 raise CloudError(f"cloud returned HTTP {response.status}")
@@ -73,3 +83,48 @@ async def credentials(session: aiohttp.ClientSession, auth: str, device_id: int,
     if not ok:
         raise CloudError("unexpected key reply")
     return {"device_number": number, "user_id": reply["userId"], "key": key, "info": info}
+
+
+async def price(session: aiohttp.ClientSession, auth: str, device_id: int) -> float | None:
+    """The price per kWh the owner set in the app, or None when there is none.
+
+    shortcut: the single average price only; peak and off-peak prices are ignored, read them here if needed.
+    The reply names the currency by an internal number, so the caller uses Home Assistant's own currency.
+    """
+    reply = await _call(session, "GET", f"api/v2/devices/{int(device_id)}/price", auth)
+    try:
+        value = float(reply.get("averagePrice") or 0)
+    except (TypeError, ValueError, AttributeError):
+        raise CloudError("unexpected price reply") from None
+    return value if math.isfinite(value) and value > 0 else None
+
+
+async def sessions(session: aiohttp.ClientSession, auth: str, device_id: int, zone: tzinfo) -> list[dict]:
+    """Finished charging sessions as [{"start", "end", "duration", "energy"}]: Unix seconds, seconds, kWh.
+
+    The cloud gives times without a zone; `zone` says how to read them. All or nothing: a failed page raises,
+    so a half-read history is never taken for the whole. A row that makes no sense is left out.
+    """
+    found = []
+    for page in range(MAX_PAGES):
+        reply = await _call(session, "GET",
+                            f"api/v2/devices/{int(device_id)}/sessions?page={page}&per_page={PER_PAGE}&{EVER}", auth)
+        try:
+            rows, more = reply["data"], reply["meta"]["links"].get("next")
+            if not isinstance(rows, list):
+                raise TypeError
+        except (TypeError, KeyError, AttributeError):
+            raise CloudError("unexpected session list") from None
+        for row in rows:
+            try:
+                start, end = (int(datetime.strptime(row[key], "%Y-%m-%d %H:%M:%S").replace(tzinfo=zone).timestamp())
+                              for key in ("startTime", "stopTime"))
+                record = {"start": start, "end": end, "duration": int(row["duration"]),
+                          "energy": round(float(row["energy"]) / 1000, 2)}  # the cloud counts in Wh
+            except (TypeError, KeyError, ValueError, OverflowError):
+                continue
+            if end > start >= CLOCK_SET and 0 <= record["energy"] < 1e6 and record["duration"] >= 0:
+                found.append(record)
+        if not rows or not more:
+            break
+    return found

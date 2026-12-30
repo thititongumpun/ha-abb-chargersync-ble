@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .client import AuthFailed, Credentials, run
-from .const import (CONF_DEVICE_NUMBER, CONF_INFO, CONF_KEY, CONF_USER_ID, DEFAULT_SCAN_INTERVAL, DOMAIN,
+from .const import (CONF_DEVICE_NUMBER, CONF_INFO, CONF_KEY, CONF_PRICE, CONF_USER_ID, DEFAULT_SCAN_INTERVAL, DOMAIN,
                     NOTIFY_UUID, WRITE_UUID)
 from .protocol import ProtocolError, advertised
 from .sessions import merge, restore, summary
@@ -26,8 +26,16 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def session_store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, dict]]:
-    """The log of finished charging sessions. The charger itself may keep only the most recent ones."""
+    """The log of finished charging sessions. The charger itself keeps only the most recent ones."""
     return Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
+
+
+def hand_over(hass: HomeAssistant, number: str, sessions: list[dict]) -> None:
+    """Keep sessions fetched while signing in until the charger's entry (re)loads and merges them into its log.
+
+    In memory only, because a new entry has no id, and so no stored log, while the owner is still signing in.
+    """
+    hass.data.setdefault(DOMAIN, {})[number] = sessions
 
 
 class ChargerCoordinator(DataUpdateCoordinator[dict]):
@@ -41,9 +49,14 @@ class ChargerCoordinator(DataUpdateCoordinator[dict]):
         self._lock = asyncio.Lock()  # the charger accepts one connection; polls and writes take turns
         self._store = session_store(hass, entry)
         self._log: dict[str, dict] = {}
+        self._price: float | None = entry.options.get(CONF_PRICE)
 
     async def _async_setup(self) -> None:
         self._log = restore(await self._store.async_load())
+        imported = self.hass.data.get(DOMAIN, {}).pop(self.config_entry.unique_id, None)
+        # Saved here, before the first reading: the import must survive a charger that is out of reach right now.
+        if imported and merge(self._log, imported, dt_util.now().timestamp()):
+            await self._store.async_save(self._log)
 
     async def _async_update_data(self) -> dict:
         return await self._read()
@@ -71,7 +84,7 @@ class ChargerCoordinator(DataUpdateCoordinator[dict]):
         now = dt_util.now()
         if merge(self._log, data.pop("history", []), now.timestamp()):
             await self._store.async_save(self._log)
-        return data | summary(self._log, now)
+        return data | summary(self._log, now, self._price)
 
     async def _session(self, amps: int | None = None) -> dict:
         async with self._lock:

@@ -1,6 +1,7 @@
 """The integration inside a real Home Assistant instance, against the fake charger. Needs pytest-homeassistant."""
 import asyncio
 import json
+from contextlib import ExitStack, contextmanager
 from datetime import timedelta
 from pathlib import Path
 from struct import pack
@@ -174,7 +175,8 @@ async def test_a_damaged_stored_log_does_not_stop_the_integration(hass, hass_sto
     hass_storage[f"{DOMAIN}.entry1"] = {"version": 1, "minor_version": 1, "key": f"{DOMAIN}.entry1",
                                         "data": {"7": old_shape, "8:1": {"start": 1}, "9:1": "x"}}
     await setup(hass)
-    assert state(hass, "sensor", "month_energy").attributes["month_sessions"] == 1  # only the charger's own
+    # The well-formed session is kept, also under a key from an older version; the two broken ones are not.
+    assert state(hass, "sensor", "month_energy").attributes["month_sessions"] == 2
 
 
 async def test_set_limit(hass, radio):
@@ -203,12 +205,24 @@ async def test_poll_and_set_take_turns(hass, radio):
     assert radio.sets() == [b"\0\x11"]
 
 
-def cloud(devices, key=KEY):
+ME = [{"id": 9, "number": "TEST-UNIT", "name": ""}]
+# What the cloud holds: the session the fake charger also reports (15 January 2027), and an older one.
+SAME = {"start": 1_800_000_000, "end": 1_800_003_600, "duration": 3600, "energy": 12.5}
+OLDER = {"start": 1_797_000_000, "end": 1_797_007_200, "duration": 7200, "energy": 20.0}  # 11 December 2026
+
+
+@contextmanager
+def cloud(devices, key=KEY, history=(), price=None):
+    """The cloud as the config flow sees it. An exception as `history` or `price` makes that call fail."""
     creds = {"device_number": devices[0]["number"] if devices else "", "user_id": USER, "key": key.hex(), "info": "00" * 16}
-    return (patch(f"{PKG}.config_flow.cloud.login", AsyncMock(return_value="Bearer x")),
-            patch(f"{PKG}.config_flow.cloud.devices", AsyncMock(return_value=devices)),
-            patch(f"{PKG}.config_flow.cloud.credentials", AsyncMock(return_value=creds)),
-            patch(f"{PKG}.config_flow.bluetooth.async_discovered_service_info", return_value=[ADVERT]))
+    replies = {"login": "Bearer x", "devices": devices, "credentials": creds,
+               "sessions": history if isinstance(history, Exception) else list(history), "price": price}
+    with ExitStack() as stack:
+        for name, reply in replies.items():
+            stack.enter_context(patch(f"{PKG}.config_flow.cloud.{name}", AsyncMock(
+                return_value=reply, side_effect=reply if isinstance(reply, Exception) else None)))
+        stack.enter_context(patch(f"{PKG}.config_flow.bluetooth.async_discovered_service_info", return_value=[ADVERT]))
+        yield
 
 
 async def sign_in(hass, flow_id):
@@ -216,8 +230,7 @@ async def sign_in(hass, flow_id):
 
 
 async def test_flow_keeps_the_serial_out_of_the_title_and_the_password_out_of_the_entry(hass, radio):
-    a, b, c, d = cloud([{"id": 9, "number": "TEST-UNIT", "name": ""}])
-    with a, b, c, d:
+    with cloud(ME):
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
         result = await sign_in(hass, result["flow_id"])
         await hass.async_block_till_done()
@@ -229,8 +242,7 @@ async def test_flow_keeps_the_serial_out_of_the_title_and_the_password_out_of_th
 async def test_a_refused_key_at_start_up_asks_to_sign_in_and_signing_in_recovers(hass, radio):
     entry = await setup(hass, ConfigEntryState.SETUP_ERROR, key=bytes(range(1, 17)).hex())
     assert radio.events == ["open", "close"] * 2 and len(reauths(hass)) == 1
-    a, b, c, d = cloud([{"id": 9, "number": "TEST-UNIT", "name": ""}])
-    with a, b, c, d:
+    with cloud(ME):
         result = await sign_in(hass, reauths(hass)[0]["flow_id"])
         await hass.async_block_till_done()
     assert result["type"] == "abort" and result["reason"] == "reauth_successful"
@@ -242,8 +254,7 @@ async def test_reauth_with_another_account_is_refused(hass, radio):
     entry = await setup(hass)
     entry.async_start_reauth(hass)
     await hass.async_block_till_done()
-    a, b, c, d = cloud([{"id": 4, "number": "OTHER-ONE", "name": "Other"}])
-    with a, b, c, d:
+    with cloud([{"id": 4, "number": "OTHER-ONE", "name": "Other"}]):
         result = await sign_in(hass, reauths(hass)[0]["flow_id"])
     assert result["type"] == "abort" and result["reason"] == "wrong_account"
     assert entry.data == DATA
@@ -267,3 +278,127 @@ async def test_the_dashboard_card_is_served_and_loaded(hass, hass_client, radio)
     assert load.call_args.args[1] == f"/{DOMAIN}/abb-charger-card.js?v={version}"
     response = await (await hass_client()).get(f"/{DOMAIN}/abb-charger-card.js")
     assert response.status == 200 and "abb-charger-card" in await response.text()
+
+
+async def test_signing_in_imports_the_history_and_the_price_once(hass, hass_storage, freezer, radio):
+    freezer.move_to("2027-01-20 12:00:00+00:00")
+    with cloud(ME, history=[SAME, OLDER], price=4.2):
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+        result = await sign_in(hass, result["flow_id"])
+        await hass.async_block_till_done()
+    entry = result["result"]
+    assert result["type"] == "create_entry" and entry.options == {"price": 4.2}
+    assert "secret" not in json.dumps([dict(entry.data), dict(entry.options)]) and "example.com" not in json.dumps(dict(entry.data))
+    month = state(hass, "sensor", "month_energy")
+    # The session the charger also reports counts once.
+    assert month.state == "12.5" and month.attributes["month_sessions"] == 1
+    assert [m["month"] for m in month.attributes["monthly"]] == ["2027-01", "2026-12"]
+    assert month.attributes["monthly"][1] == {"month": "2026-12", "energy": 20.0, "sessions": 1, "cost": 84.0}
+    assert state(hass, "sensor", "last_month_energy").state == "20.0"
+    cost = state(hass, "sensor", "month_cost")
+    assert cost.state == "52.5" and cost.attributes["unit_of_measurement"] == hass.config.currency
+    assert state(hass, "sensor", "last_month_cost").state == "84.0" and state(hass, "sensor", "last_session_cost").state == "52.5"
+    assert len(hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]) == 2
+    assert not hass.data.get(DOMAIN)  # the hand-over between the flow and the entry is emptied
+
+    # Later readings of what the charger still holds add nothing.
+    await entry.runtime_data.async_refresh()
+    assert state(hass, "sensor", "month_energy").attributes["month_sessions"] == 1
+    assert len(hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]) == 2
+
+
+async def test_reconfigure_imports_into_an_entry_that_exists(hass, freezer, radio):
+    freezer.move_to("2027-01-20 12:00:00+00:00")
+    entry = await setup(hass)
+    hass.config_entries.async_update_entry(entry, options={"scan_interval": 600})
+    assert state(hass, "sensor", "last_month_energy").state in ("0", "0.0")
+    assert state(hass, "sensor", "month_cost").state == "unknown"
+    opened = radio.events.count("open")
+    result = await entry.start_reconfigure_flow(hass)
+    with cloud(ME, history=[SAME, OLDER], price=4.2):
+        result = await sign_in(hass, result["flow_id"])
+        await hass.async_block_till_done()
+    assert result["type"] == "abort" and result["reason"] == "reconfigure_successful"
+    assert entry.options == {"scan_interval": 600, "price": 4.2} and entry.data == DATA
+    assert state(hass, "sensor", "last_month_energy").state == "20.0"
+    assert state(hass, "sensor", "month_energy").attributes["month_sessions"] == 1
+    assert state(hass, "sensor", "month_cost").state == "52.5"
+    assert radio.events.count("open") == opened + 1  # one reload
+
+
+async def test_a_failed_import_still_updates_the_key_and_says_so(hass, freezer, radio):
+    freezer.move_to("2027-01-20 12:00:00+00:00")
+    entry = await setup(hass)
+    hass.config_entries.async_update_entry(entry, options={"price": 3.0})
+    await hass.async_block_till_done()
+    from custom_components.abb_chargersync_ble.cloud import CloudError
+    result = await entry.start_reconfigure_flow(hass)
+    with cloud(ME, history=CloudError("down"), price=CloudError("down")):
+        result = await sign_in(hass, result["flow_id"])
+        await hass.async_block_till_done()
+    assert result["type"] == "abort" and result["reason"] == "import_failed"
+    assert entry.state is ConfigEntryState.LOADED and entry.options == {"price": 3.0}
+    assert state(hass, "sensor", "month_energy").state == "12.5"
+    # Only the price fails: the history still comes in and the price set by hand stays.
+    result = await entry.start_reconfigure_flow(hass)
+    with cloud(ME, history=[OLDER], price=CloudError("down")):
+        result = await sign_in(hass, result["flow_id"])
+        await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful" and entry.options == {"price": 3.0}
+    assert state(hass, "sensor", "last_month_energy").state == "20.0"
+    assert state(hass, "sensor", "last_month_cost").state == "60.0"
+
+
+async def test_reconfigure_with_another_account_changes_nothing(hass, radio):
+    entry = await setup(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    with cloud([{"id": 4, "number": "OTHER-ONE", "name": "Other"}], history=[OLDER], price=9.0):
+        result = await sign_in(hass, result["flow_id"])
+    assert result["type"] == "abort" and result["reason"] == "wrong_account"
+    assert entry.data == DATA and not entry.options and not hass.data.get(DOMAIN)
+
+
+async def test_options_set_and_clear_the_price(hass, freezer, radio):
+    freezer.move_to("2027-01-20 12:00:00+00:00")
+    entry = await setup(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(result["flow_id"], {"scan_interval": 300, "price": 5})
+    await hass.async_block_till_done()
+    assert state(hass, "sensor", "month_cost").state == "62.5"
+    assert state(hass, "sensor", "last_session_energy").attributes["sessions"][0]["cost"] == 62.5
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(result["flow_id"], {"scan_interval": 300})
+    await hass.async_block_till_done()
+    assert "price" not in entry.options and state(hass, "sensor", "month_cost").state == "unknown"
+    assert "cost" not in state(hass, "sensor", "last_session_energy").attributes["sessions"][0]
+
+
+async def test_a_sign_in_ended_by_another_client_is_made_once_more(hass, freezer, radio):
+    """One session per account: the phone app or another integration signing in ends ours in the middle."""
+    from custom_components.abb_chargersync_ble import config_flow
+    from custom_components.abb_chargersync_ble.cloud import CloudAuthError
+    freezer.move_to("2027-01-20 12:00:00+00:00")
+    entry = await setup(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    with cloud(ME, history=[OLDER], price=4.2):
+        config_flow.cloud.sessions.side_effect = [CloudAuthError("ended"), [OLDER]]
+        result = await sign_in(hass, result["flow_id"])
+        await hass.async_block_till_done()
+        assert config_flow.cloud.login.await_count == 2 and config_flow.cloud.login.await_args.args[1:] == ("me@example.com", "secret")
+    assert result["reason"] == "reconfigure_successful" and entry.options == {"price": 4.2}
+    assert state(hass, "sensor", "last_month_energy").state == "20.0"
+
+    # Ended again on the second try: the key is still updated, the history is reported as not fetched.
+    result = await entry.start_reconfigure_flow(hass)
+    with cloud(ME, history=CloudAuthError("ended"), price=CloudAuthError("ended")):
+        result = await sign_in(hass, result["flow_id"])
+        await hass.async_block_till_done()
+        assert config_flow.cloud.login.await_count == 2
+    assert result["reason"] == "import_failed" and entry.state is ConfigEntryState.LOADED
+
+    # The key itself refused twice: nothing changes.
+    result = await entry.start_reconfigure_flow(hass)
+    with cloud(ME, history=[OLDER]):
+        config_flow.cloud.credentials.side_effect = CloudAuthError("ended")
+        result = await sign_in(hass, result["flow_id"])
+    assert result["type"] == "abort" and result["reason"] == "cannot_connect" and entry.data == DATA

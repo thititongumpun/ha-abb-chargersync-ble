@@ -39,6 +39,12 @@ SENSORS = (
                             native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR),
     SensorEntityDescription(key="last_month_energy", device_class=SensorDeviceClass.ENERGY,
                             native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR),
+    # Energy times the price in the options; unknown without a price. The unit is Home Assistant's currency.
+    SensorEntityDescription(key="last_session_cost", device_class=SensorDeviceClass.MONETARY,
+                            suggested_display_precision=2),
+    SensorEntityDescription(key="month_cost", device_class=SensorDeviceClass.MONETARY, suggested_display_precision=2),
+    SensorEntityDescription(key="last_month_cost", device_class=SensorDeviceClass.MONETARY,
+                            suggested_display_precision=2),
 )
 # Lists for dashboards, kept short in sessions.py so the recorder accepts them.
 ATTRIBUTES = {"last_session_energy": ("last_session_end", "last_session_duration", "sessions"),
@@ -54,6 +60,8 @@ class ChargerSensor(ChargerEntity, SensorEntity):
     def __init__(self, coordinator, description: SensorEntityDescription) -> None:
         super().__init__(coordinator, description.key)
         self.entity_description = description
+        if description.device_class is SensorDeviceClass.MONETARY:
+            self._attr_native_unit_of_measurement = coordinator.hass.config.currency
 
     @property
     def native_value(self):
