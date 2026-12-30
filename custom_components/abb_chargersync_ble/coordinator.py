@@ -81,6 +81,9 @@ class ChargerCoordinator(DataUpdateCoordinator[dict]):
                 data = await self._session(amps)
         except AuthFailed:
             raise ConfigEntryAuthFailed("The charger does not accept the stored key") from None
+        # A reading that outlives a reload holds the log from before it, and before any import: never save that.
+        if self._shutdown_requested:
+            raise UpdateFailed("The entry was unloaded during the reading")
         now = dt_util.now()
         if merge(self._log, data.pop("history", []), now.timestamp()):
             await self._store.async_save(self._log)

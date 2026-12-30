@@ -69,7 +69,7 @@ export function model(hass, config) {
     monthly: list(st("month_energy")?.attributes.monthly), sessions: list(st("last_session_energy")?.attributes.sessions),
     // Costs exist when a price per kWh is set in the integration's options; the unit is Home Assistant's currency.
     monthCost: num("month_cost"), lastMonthCost: num("last_month_cost"), lastCost: num("last_session_cost"),
-    currency: unit("month_cost", ""),
+    currency: unit("month_cost", "") || unit("last_month_cost", "") || unit("last_session_cost", ""),
     units: { voltage: unit("voltage", "V"), current: unit("current", "A"), energy: unit("energy", "kWh"),
              total: unit("total_energy", "kWh"), last: unit("last_session_energy", "kWh"),
              month: unit("month_energy", "kWh"), lastMonth: unit("last_month_energy", "kWh") },

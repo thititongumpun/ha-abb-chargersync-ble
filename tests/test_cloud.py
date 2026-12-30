@@ -133,7 +133,10 @@ def test_price():
     for unset in ({"averagePrice": "0.00"}, {"averagePrice": ""}, {"averagePrice": None}, {}, {"averagePrice": "nan"},
                   {"averagePrice": "inf"}, {"averagePrice": "-1"}):
         assert call(cloud.price(Session(body=unset), "Bearer abc", 7)) is None
-    for bad in ([], None, {"averagePrice": "cheap"}, {"averagePrice": [1]}):
+    # Beyond what the options form accepts: taken as no price rather than as a number.
+    for absurd in ("1e300", "1000001", "9" * 400):
+        assert call(cloud.price(Session(body={"averagePrice": absurd}), "Bearer abc", 7)) is None
+    for bad in ([], None, {"averagePrice": "cheap"}, {"averagePrice": [1]}, {"averagePrice": int("9" * 400)}):
         with pytest.raises(cloud.CloudError):
             call(cloud.price(Session(body=bad), "Bearer abc", 7))
 
@@ -156,7 +159,10 @@ def test_sessions_skip_rows_that_make_no_sense():
     rows = [good, row("2026-03-21 09:00:00", "2026-03-21 08:00:00"), row("2019-03-20 09:00:00", "2019-03-20 15:30:00"),
             row("yesterday", "2026-03-20 15:30:00"), row("2026-03-22 09:00:00", "2026-03-22 10:00:00", energy="much"),
             row("2026-03-23 09:00:00", "2026-03-23 10:00:00", energy=-5), {"startTime": "2026-03-24 09:00:00"}, "row", None,
-            row("2026-03-25 09:00:00", "2026-03-25 10:00:00", duration=None)]
+            row("2026-03-25 09:00:00", "2026-03-25 10:00:00", duration=None),
+            row("2026-03-26 09:00:00", "2026-03-26 10:00:00", duration=10 ** 400),
+            row("2026-03-27 09:00:00", "2026-03-27 10:00:00", duration=-1),
+            row("2026-03-28 09:00:00", "2026-03-28 10:00:00", energy=10 ** 400)]
     assert [r["start"] for r in call(cloud.sessions(Pages(page(*rows)), "Bearer abc", 7, TZ))] == [ts(2026, 3, 20, 9)]
 
 

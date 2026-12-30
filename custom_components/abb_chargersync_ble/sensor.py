@@ -60,12 +60,16 @@ class ChargerSensor(ChargerEntity, SensorEntity):
     def __init__(self, coordinator, description: SensorEntityDescription) -> None:
         super().__init__(coordinator, description.key)
         self.entity_description = description
-        if description.device_class is SensorDeviceClass.MONETARY:
-            self._attr_native_unit_of_measurement = coordinator.hass.config.currency
 
     @property
     def native_value(self):
         return self.coordinator.data.get(self._key)
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        if self.entity_description.device_class is SensorDeviceClass.MONETARY:
+            return self.hass.config.currency  # read each time: the owner can change it in the settings
+        return super().native_unit_of_measurement
 
     @property
     def extra_state_attributes(self) -> dict | None:

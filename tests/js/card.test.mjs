@@ -119,3 +119,11 @@ test("a unit that is no currency code is shown as it is, escaped", () => {
   assert.match(html, /583\.38 &#60;b&#62;Baht/);
   assert.doesNotMatch(html, /<b>Baht/);
 });
+
+test("costs still show when the 'cost this month' entity is disabled", () => {
+  const hass = fakeHass();
+  delete hass.states["sensor.abb_charger_month_cost"];
+  const html = render(model(hass, {}), "en");
+  assert.match(html, /<span>฿126\.00<\/span>/);
+  assert.match(html, /class="sub">฿682\.08</);
+});

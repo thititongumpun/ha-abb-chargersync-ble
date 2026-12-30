@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Sign in to ChargerSync",
-        "description": "Fetches your charger's Bluetooth key, its charging history and the price per kWh you set in the app. The password is used for this one sign-in and not stored. The phone app may ask you to sign in again afterwards. Keep the ChargerSync phone app closed, and the charger within Bluetooth range of Home Assistant.",
+        "description": "Fetches your charger's Bluetooth key, its charging history and the price per kWh you set in the app. The password is used only while you sign in and is not stored. The phone app may ask you to sign in again afterwards. Keep the ChargerSync phone app closed, and the charger within Bluetooth range of Home Assistant.",
         "data": {
           "email": "E-mail",
           "password": "Password"

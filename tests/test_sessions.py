@@ -184,3 +184,14 @@ def test_summary_with_a_price_adds_costs():
         assert no_price["month_cost"] is None and no_price["last_session_cost"] is None and no_price["last_month_cost"] is None
         assert "cost" not in no_price["monthly"][0] and "cost" not in no_price["sessions"][0]
     assert summary({}, now, 4.2)["last_session_cost"] is None and summary({}, now, 4.2)["month_cost"] == 0
+
+
+def test_month_cost_is_the_same_number_everywhere():
+    import random
+    rng, now = random.Random(1), datetime(2026, 3, 25, tzinfo=TZ)
+    for _ in range(500):
+        log = {}
+        merge(log, [{"start": ts(2026, 3, 1) + i * 7200, "end": ts(2026, 3, 1) + i * 7200 + 3600, "duration": 3600,
+                     "energy": round(rng.uniform(0.01, 60), 2)} for i in range(rng.randint(1, 20))], NOW)
+        result = summary(log, now, 4.7)
+        assert result["month_cost"] == result["monthly"][0]["cost"]

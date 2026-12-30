@@ -29,7 +29,7 @@ Not tested yet: any value while a car is charging (these follow the phone app's 
 
 - Home Assistant 2025.8 or newer (tested on 2026.12) with a working [Bluetooth](https://www.home-assistant.io/integrations/bluetooth/) adapter or an ESPHome Bluetooth proxy in range of the charger. It must allow active connections.
 - The charger already added to your account in the ChargerSync phone app.
-- Your ChargerSync e-mail and password, typed during setup. They are used for that one sign-in and not stored.
+- Your ChargerSync e-mail and password, typed during setup. They are used only while you sign in and are not stored.
 
 ## Install
 
@@ -49,13 +49,13 @@ Under the integration's **Configure** button you can change how often it reads t
 
 The charger keeps only its most recent sessions. Every reading copies the finished ones into a log that Home Assistant stores (up to 1000 sessions). Months are counted by the day a session ended, in Home Assistant's time zone. Removing the integration deletes the log.
 
-**History from before you installed this.** The ChargerSync cloud holds every session the phone app has uploaded. When you sign in during setup, the integration fetches that list once and puts it into the same log, so the monthly figures are complete from the first day. A session known from both Bluetooth and the cloud counts once. To fetch it again later, or to fetch it for a charger you set up with an older version, open the integration's entry, choose **⋮ → Reconfigure** and sign in again.
+**History from before you installed this.** The ChargerSync cloud holds every session the phone app has uploaded. When you sign in during setup, the integration fetches that list once and puts it into the same log, so the monthly figures are complete from the first day. If the list cannot be fetched, setup still finishes and a warning is written to the log. A session known from both Bluetooth and the cloud counts once. To fetch it again later, or to fetch it for a charger you set up with an older version, open the integration's entry, choose **⋮ → Reconfigure** and sign in again.
 
 - The cloud is contacted only while you sign in. There is no background connection to it.
-- The cloud gives session times without a time zone. They are read as Home Assistant's time zone.
+- The cloud gives session times without a time zone. They are read as Home Assistant's time zone. If that is not the charger's, or for a session that starts in the repeated hour when summer time ends, the imported session can be an hour off and count a second time next to its Bluetooth copy.
 - ChargerSync allows one sign-in per account at a time, so the phone app may ask you to sign in again afterwards.
 
-**Cost.** The same sign-in reads the price per kWh you set in the phone app and stores it as an option, which you can change under **Configure**. With a price, three more sensors work: cost this month, cost last month and cost of the last session, in Home Assistant's currency. Cost is energy times that one price, for every session: changing the price re-prices past months too, and peak or off-peak prices from the app are not used.
+**Cost.** The same sign-in reads the price per kWh you set in the phone app and stores it as an option, which you can change under **Configure**. With a price, three more sensors work: cost this month, cost last month and cost of the last session, in Home Assistant's currency (the app's number is taken as it is, not converted). Cost is energy times that one price, for every session: changing the price re-prices past months too, and peak or off-peak prices from the app are not used.
 
 Session times come from the charger's own clock. This integration does not set that clock; the phone app does when it connects. Sessions dated before 2020 or more than a day in the future are left out.
 

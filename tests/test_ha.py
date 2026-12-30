@@ -402,3 +402,64 @@ async def test_a_sign_in_ended_by_another_client_is_made_once_more(hass, freezer
         config_flow.cloud.credentials.side_effect = CloudAuthError("ended")
         result = await sign_in(hass, result["flow_id"])
     assert result["type"] == "abort" and result["reason"] == "cannot_connect" and entry.data == DATA
+
+
+async def test_a_reading_that_ends_after_unload_does_not_write_the_log(hass, hass_storage, freezer, radio):
+    """A poll still running when the entry reloads holds the log from before an import: it must not save it."""
+    from homeassistant.helpers.update_coordinator import UpdateFailed
+    freezer.move_to("2027-01-20 12:00:00+00:00")
+    entry = await setup(hass)
+    coordinator = entry.runtime_data
+    await hass.config_entries.async_unload(entry.entry_id)
+    hass_storage[f"{DOMAIN}.entry1"]["data"]["1797000000"] = OLDER  # what the reloaded entry imported meanwhile
+    coordinator._log.clear()  # so this late reading has something "new" to save
+    with pytest.raises(UpdateFailed):
+        await coordinator._read()
+    await hass.async_block_till_done()
+    assert "1797000000" in hass_storage[f"{DOMAIN}.entry1"]["data"]
+
+
+async def test_setup_without_history_says_so_in_the_log(hass, caplog, radio):
+    from custom_components.abb_chargersync_ble.cloud import CloudError
+    with cloud(ME, history=CloudError("down"), price=4.2):
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+        result = await sign_in(hass, result["flow_id"])
+        await hass.async_block_till_done()
+    assert result["type"] == "create_entry" and result["result"].options == {"price": 4.2}
+    assert "history could not be fetched" in caplog.text and "Reconfigure" in caplog.text
+    assert "secret" not in caplog.text and "example.com" not in caplog.text
+
+
+async def test_a_second_sign_in_that_fails_keeps_the_key(hass, radio):
+    from custom_components.abb_chargersync_ble import config_flow
+    from custom_components.abb_chargersync_ble.cloud import CloudAuthError, CloudError
+    entry = await setup(hass, ConfigEntryState.SETUP_ERROR, key=bytes(range(1, 17)).hex())
+    with cloud(ME, history=CloudAuthError("ended"), price=4.2):
+        config_flow.cloud.login.side_effect = ["Bearer x", CloudError("down")]
+        result = await sign_in(hass, reauths(hass)[0]["flow_id"])
+        await hass.async_block_till_done()
+    assert result["reason"] == "import_failed"
+    assert entry.data["key"] == KEY.hex() and entry.state is ConfigEntryState.LOADED
+
+
+async def test_several_chargers_on_the_account_import_the_chosen_one(hass, freezer, radio):
+    from custom_components.abb_chargersync_ble import config_flow
+    freezer.move_to("2027-01-20 12:00:00+00:00")
+    with cloud([{"id": 4, "number": "OTHER-ONE", "name": "Other"}, {"id": 9, "number": "TEST-UNIT", "name": "Garage"}],
+               history=[OLDER], price=4.2):
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+        result = await sign_in(hass, result["flow_id"])
+        assert result["step_id"] == "device"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"device": "9"})
+        await hass.async_block_till_done()
+        assert config_flow.cloud.sessions.await_args.args[2] == 9
+    assert result["type"] == "create_entry" and result["title"] == "Garage"
+    assert state(hass, "sensor", "last_month_energy").state == "20.0"
+
+
+async def test_cost_sensors_follow_the_currency_of_home_assistant(hass, radio):
+    entry = await setup(hass)
+    hass.config.currency = "THB"
+    await entry.runtime_data.async_refresh()
+    assert state(hass, "sensor", "month_cost").attributes["unit_of_measurement"] == "THB"
+    assert state(hass, "sensor", "month_energy").attributes["unit_of_measurement"] == "kWh"

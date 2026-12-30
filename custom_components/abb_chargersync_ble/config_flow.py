@@ -1,8 +1,9 @@
 """Sign in to ChargerSync to fetch the charger's Bluetooth key, its charging history and the price set in the
-app. The password is used for that one sign-in and not stored. Signing in again (re-authentication, or
+app. The password is used only while signing in and not stored. Signing in again (re-authentication, or
 "Reconfigure" on the entry) fetches all three again."""
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import voluptuous as vol
@@ -19,6 +20,7 @@ from .const import CONF_PRICE, DEFAULT_SCAN_INTERVAL, DOMAIN
 from .coordinator import hand_over
 from .protocol import ProtocolError, advertised
 
+_LOGGER = logging.getLogger(__name__)
 USER_SCHEMA = vol.Schema({vol.Required(CONF_EMAIL): str, vol.Required(CONF_PASSWORD): str})
 
 
@@ -88,15 +90,8 @@ class ChargerConfigFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(number)
         if entry is None:
             self._abort_if_unique_id_configured()
-        session = async_get_clientsession(self.hass)
         try:
-            try:
-                creds, history, price = await self._fetch(session, device, strict=True)
-            except cloud.CloudAuthError:
-                # The account allows one sign-in at a time: the phone app or another integration signing in ends
-                # ours part-way. Sign in once more and take what that gives.
-                self._auth = await cloud.login(session, *self._account)
-                creds, history, price = await self._fetch(session, device, strict=False)
+            creds, history, price = await self._fetch(device)
         except cloud.CloudError:
             return self.async_abort(reason="cannot_connect")
         creds["device_number"] = number
@@ -119,30 +114,42 @@ class ChargerConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="unsupported_mode")
         if history:
             hand_over(self.hass, number, history)
+        elif history is None:
+            _LOGGER.warning("The charging history could not be fetched from the ChargerSync cloud. "
+                            "To try again, choose Reconfigure on the charger's entry and sign in")
         # Not the serial number as a fallback: the title becomes the device name and part of every entity id.
         return self.async_create_entry(title=device["name"] or "ABB charger", data={CONF_ADDRESS: info.address, **creds},
                                        options={CONF_PRICE: price} if price else {})
 
-    async def _fetch(self, session, device: dict, strict: bool) -> tuple[dict, list[dict] | None, float | None]:
+    async def _fetch(self, device: dict) -> tuple[dict, list[dict] | None, float | None]:
         """The key, the charging history (None if it could not be fetched) and the price.
 
-        Only a missing key stops the sign-in. With `strict`, an ended sign-in is raised for every part, so the
-        caller can sign in again; otherwise it only costs the history or the price.
+        Only a missing key raises. The account allows one sign-in at a time, so the phone app or another
+        integration signing in ends ours part-way: the first such refusal signs in once more.
         """
-        creds = await cloud.credentials(session, self._auth, device["id"], device["number"])
-        history = price = None
-        try:
+        session, zone = async_get_clientsession(self.hass), dt_util.get_default_time_zone()
+        steps = {
+            "key": lambda: cloud.credentials(session, self._auth, device["id"], device["number"]),
             # The cloud gives session times without a zone: read as Home Assistant's, where the charger stands.
-            history = await cloud.sessions(session, self._auth, device["id"], dt_util.get_default_time_zone())
-        except cloud.CloudError as err:
-            if strict and isinstance(err, cloud.CloudAuthError):
-                raise
-        try:
-            price = await cloud.price(session, self._auth, device["id"])
-        except cloud.CloudError as err:
-            if strict and isinstance(err, cloud.CloudAuthError):
-                raise
-        return creds, history, price
+            "history": lambda: cloud.sessions(session, self._auth, device["id"], zone),
+            "price": lambda: cloud.price(session, self._auth, device["id"]),
+        }
+        got: dict[str, Any] = {}
+        again = False
+        for name, step in steps.items():
+            try:
+                try:
+                    got[name] = await step()
+                except cloud.CloudAuthError:
+                    if again:
+                        raise
+                    again = True
+                    self._auth = await cloud.login(session, *self._account)
+                    got[name] = await step()
+            except cloud.CloudError:
+                if name == "key":
+                    raise
+        return got["key"], got.get("history"), got.get("price")
 
 
 class ChargerOptionsFlow(OptionsFlowWithReload):

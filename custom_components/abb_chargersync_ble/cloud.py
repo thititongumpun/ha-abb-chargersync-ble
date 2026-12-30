@@ -5,7 +5,6 @@ Error messages never include the reply, the URL or the account.
 """
 from __future__ import annotations
 
-import math
 from datetime import datetime, tzinfo
 
 import aiohttp
@@ -21,6 +20,7 @@ TIMEOUT = aiohttp.ClientTimeout(total=20)
 # The session list wants both times, written with %20 as the app does; these bounds take in everything.
 EVER = "startTime=2000-01-01%2000:00:00&endTime=2100-01-01%2000:00:00"
 PER_PAGE, MAX_PAGES = 100, 10  # newest first, so this is the newest 1000 sessions: as many as the log keeps
+MAX_PRICE = 1_000_000  # per kWh; the options form has the same limit
 
 
 class CloudError(Exception):
@@ -94,9 +94,9 @@ async def price(session: aiohttp.ClientSession, auth: str, device_id: int) -> fl
     reply = await _call(session, "GET", f"api/v2/devices/{int(device_id)}/price", auth)
     try:
         value = float(reply.get("averagePrice") or 0)
-    except (TypeError, ValueError, AttributeError):
+    except (TypeError, ValueError, AttributeError, OverflowError):
         raise CloudError("unexpected price reply") from None
-    return value if math.isfinite(value) and value > 0 else None
+    return value if 0 < value <= MAX_PRICE else None  # also false for NaN
 
 
 async def sessions(session: aiohttp.ClientSession, auth: str, device_id: int, zone: tzinfo) -> list[dict]:
@@ -123,7 +123,8 @@ async def sessions(session: aiohttp.ClientSession, auth: str, device_id: int, zo
                           "energy": round(float(row["energy"]) / 1000, 2)}  # the cloud counts in Wh
             except (TypeError, KeyError, ValueError, OverflowError):
                 continue
-            if end > start >= CLOCK_SET and 0 <= record["energy"] < 1e6 and record["duration"] >= 0:
+            # Upper bounds too: one absurd number in the log would break every later sum.
+            if end > start >= CLOCK_SET and 0 <= record["energy"] < 1e6 and 0 <= record["duration"] < 1e9:
                 found.append(record)
         if not rows or not more:
             break

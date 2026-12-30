@@ -74,8 +74,8 @@ def summary(log: dict[str, dict], now: datetime, price: float | None = None) -> 
         "month_sessions": len(month(current)),
         "last_month_energy": round(sum(month(current - 1)), 2),
         "last_session_cost": cost(last and last["energy"]),
-        "month_cost": cost(sum(month(current))),
-        "last_month_cost": cost(sum(month(current - 1))),
+        "month_cost": cost(round(sum(month(current)), 2)),  # from the rounded energy, as in the monthly list
+        "last_month_cost": cost(round(sum(month(current - 1)), 2)),
         "monthly": [priced({"month": f"{i // 12}-{i % 12 + 1:02d}", "energy": round(sum(month(i)), 2),
                             "sessions": len(month(i))}) for i in span],
         "sessions": [priced({"start": local(s["start"]).strftime("%Y-%m-%d %H:%M"),
