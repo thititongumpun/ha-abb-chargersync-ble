@@ -64,7 +64,7 @@ class ChargerConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_device(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             return await self._finish(next(d for d in self._devices if str(d["id"]) == user_input["device"]))
-        choices = {str(d["id"]): d["name"] for d in self._devices}
+        choices = {str(d["id"]): d["name"] or d["number"] for d in self._devices}
         return self.async_show_form(step_id="device", data_schema=vol.Schema({vol.Required("device"): vol.In(choices)}))
 
     async def _finish(self, device: dict) -> ConfigFlowResult:
@@ -89,7 +89,8 @@ class ChargerConfigFlow(ConfigFlow, domain=DOMAIN):
             mode = None
         if mode != 1:
             return self.async_abort(reason="unsupported_mode")
-        return self.async_create_entry(title=device["name"], data={CONF_ADDRESS: info.address, **creds})
+        # Not the serial number as a fallback: the title becomes the device name and part of every entity id.
+        return self.async_create_entry(title=device["name"] or "ABB charger", data={CONF_ADDRESS: info.address, **creds})
 
 
 class ChargerOptionsFlow(OptionsFlow):

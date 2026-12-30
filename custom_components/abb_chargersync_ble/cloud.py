@@ -50,12 +50,12 @@ async def login(session: aiohttp.ClientSession, username: str, password: str) ->
 
 
 async def devices(session: aiohttp.ClientSession, auth: str) -> list[dict]:
-    """Chargers on the account: [{"id", "number", "name"}]."""
+    """Chargers on the account: [{"id", "number", "name"}]. The name is "" when the owner gave none."""
     reply = await _call(session, "GET", "api/v2/devices", auth)
     try:
         if not isinstance(reply, list):
             raise TypeError
-        return [{"id": int(d["id"]), "number": str(d["deviceNumber"]), "name": str(d.get("name") or d["deviceNumber"])}
+        return [{"id": int(d["id"]), "number": str(d["deviceNumber"]), "name": str(d.get("name") or "")}
                 for d in reply]
     except (TypeError, KeyError, ValueError, AttributeError):
         raise CloudError("unexpected charger list") from None

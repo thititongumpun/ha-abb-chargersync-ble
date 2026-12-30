@@ -64,7 +64,7 @@ def test_devices():
     session = Session(body=[{"id": 7, "deviceNumber": "TESTUNIT", "name": "Garage", "extra": 1},
                             {"id": 8, "deviceNumber": "OTHERUNIT"}])
     assert call(cloud.devices(session, "Bearer abc")) == [
-        {"id": 7, "number": "TESTUNIT", "name": "Garage"}, {"id": 8, "number": "OTHERUNIT", "name": "OTHERUNIT"}]
+        {"id": 7, "number": "TESTUNIT", "name": "Garage"}, {"id": 8, "number": "OTHERUNIT", "name": ""}]  # no name: the caller must not fall back to the number
     assert session.calls[0][2]["headers"]["Authorization"] == "Bearer abc"
     for bad in ({}, [{"id": 7}], [7]):
         with pytest.raises(cloud.CloudError):
