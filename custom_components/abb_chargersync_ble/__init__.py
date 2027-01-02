@@ -11,6 +11,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
@@ -47,9 +48,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChargerConfigEntry) -> b
         # polling switched off, where nothing would look again.
         if not isinstance(coordinator.last_exception, OutOfReach) or entry.pref_disable_polling:
             raise
-        _LOGGER.warning("The charger is not in Bluetooth range. Its entities are unavailable until it is seen "
-                        "again; looking every %d seconds", LOOK_AGAIN.total_seconds())
+        _LOGGER.warning("The charger is not in Bluetooth range. Status, limit and live values are unavailable "
+                        "until it is seen again; looking every %d seconds", LOOK_AGAIN.total_seconds())
     entry.runtime_data = coordinator
+    entry.async_on_unload(async_track_time_change(hass, coordinator.async_new_day, hour=0, minute=0, second=0))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

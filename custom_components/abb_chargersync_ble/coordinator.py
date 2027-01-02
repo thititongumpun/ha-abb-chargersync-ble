@@ -3,14 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from bleak.exc import BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, CONF_SCAN_INTERVAL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -49,6 +49,7 @@ class ChargerCoordinator(DataUpdateCoordinator[dict]):
         self._interval = timedelta(seconds=entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
         super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN, update_interval=self._interval)
         self.data = {}  # nothing read yet: the entry also loads while the charger is out of reach
+        self.history: dict = {}  # the summary of the stored log: what the entities show without the charger
         data = entry.data
         self.address: str = data[CONF_ADDRESS]
         self._creds = Credentials(data[CONF_DEVICE_NUMBER], data[CONF_USER_ID],
@@ -64,6 +65,17 @@ class ChargerCoordinator(DataUpdateCoordinator[dict]):
         # Saved here, before the first reading: the import must survive a charger that is out of reach right now.
         if imported and merge(self._log, imported, dt_util.now().timestamp()):
             await self._store.async_save(self._log)
+        self.data = self._summarise()
+
+    def _summarise(self) -> dict:
+        self.history = summary(self._log, dt_util.now(), self._price)
+        return self.history
+
+    @callback
+    def async_new_day(self, now: datetime | None = None) -> None:
+        """Move "this month" with the calendar: the history is shown without a reading, for weeks if need be."""
+        self.data = self.data | self._summarise()
+        self.async_update_listeners()
 
     async def _async_update_data(self) -> dict:
         self.update_interval = self._interval
@@ -99,7 +111,7 @@ class ChargerCoordinator(DataUpdateCoordinator[dict]):
         now = dt_util.now()
         if merge(self._log, data.pop("history", []), now.timestamp()):
             await self._store.async_save(self._log)
-        return data | summary(self._log, now, self._price)
+        return data | self._summarise()
 
     async def _session(self, amps: int | None = None) -> dict:
         async with self._lock:

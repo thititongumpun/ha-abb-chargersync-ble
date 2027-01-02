@@ -13,7 +13,7 @@ export const TEXT = {
     states: {
       idle: "Idle", connected: "Plugged in", waiting: "Waiting", reserved: "Reserved", suspended_evse: "Paused by charger",
       suspended_ev: "Paused by car", charging: "Charging", pausing: "Pausing", finished: "Finished",
-      out_of_service: "Out of service", fault: "Fault", unavailable: "Out of reach", unknown: "Unknown",
+      out_of_service: "Out of service", fault: "Fault", unavailable: "Off or out of reach", unknown: "Unknown",
     },
   },
   th: {
@@ -25,7 +25,7 @@ export const TEXT = {
     states: {
       idle: "ว่าง", connected: "เสียบสายแล้ว", waiting: "รอ", reserved: "จองไว้", suspended_evse: "ตู้พักการชาร์จ",
       suspended_ev: "รถพักการชาร์จ", charging: "กำลังชาร์จ", pausing: "กำลังพัก", finished: "ชาร์จเสร็จ",
-      out_of_service: "งดให้บริการ", fault: "ขัดข้อง", unavailable: "ติดต่อไม่ได้", unknown: "ไม่ทราบ",
+      out_of_service: "งดให้บริการ", fault: "ขัดข้อง", unavailable: "ปิดอยู่หรือติดต่อไม่ได้", unknown: "ไม่ทราบ",
     },
   },
 };

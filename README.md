@@ -83,7 +83,7 @@ If the card type is unknown right after an update, reload the browser page once.
 
 The charger only talks to a client that holds its Bluetooth key. The ChargerSync cloud hands that key to the account that owns the charger; the phone app fetches it the same way. During setup this integration signs in, fetches the key for the charger you picked, the list of past charging sessions and the price per kWh, and stores in Home Assistant: the charger's number, its Bluetooth address, your numeric account id, the key, the price, and the log of charging sessions (start, end, duration and energy of each; nothing else from the cloud's records). **Your password and login tokens are not stored.** After that nothing is sent to the cloud, until you choose to sign in again.
 
-Each reading is one short Bluetooth connection: connect, authenticate, read, disconnect. Between readings the charger is free for the phone app. While the phone app is connected, Home Assistant cannot read the charger and the entities become unavailable until the next successful reading.
+Each reading is one short Bluetooth connection: connect, authenticate, read, disconnect. Between readings the charger is free for the phone app. While the phone app is connected, Home Assistant cannot read the charger: status, limit and the live values become unavailable until the next successful reading, while the history and cost stay.
 
 If the charger refuses the stored key twice in a row (each reading tries a second time before giving up), Home Assistant asks you to sign in again to fetch a new one. This path is covered by tests against a fake charger only; no real key change has been seen yet.
 
@@ -96,10 +96,10 @@ Start and stop charging, schedules, charge modes, RFID cards, firmware updates, 
 ## Troubleshooting
 
 - **"Home Assistant cannot see the charger over Bluetooth"** during setup: close the phone app, check that the charger appears under Settings → Devices & services → Bluetooth → advertisement monitor, and move the adapter or proxy closer.
-- **Entities unavailable now and then:** the phone app was connected, or the signal is weak. The next reading retries.
-- **Charger switched off, or out of reach for a while:** the entities stay unavailable, also across a restart of Home Assistant. Home Assistant looks for the charger every 30 seconds and reads it when it is seen again, so there is nothing to reload. (With polling switched off for the entry, Home Assistant's own set-up retry applies instead, up to ten minutes apart.)
+- **Status and live values unavailable now and then:** the phone app was connected, or the signal is weak. The next reading retries.
+- **Charger switched off, or out of reach for a while:** status, the current limit and the live values are unavailable, also across a restart of Home Assistant. The history, monthly summary and cost stay, because they come from the log Home Assistant keeps. Home Assistant looks for the charger every 30 seconds and reads it when it is seen again, so there is nothing to reload. (With polling switched off for the entry, Home Assistant's own set-up retry applies instead, up to ten minutes apart, and nothing is shown until it succeeds.)
 - **Asked to sign in again:** the key was refused twice in a row. Signing in fetches it again.
-- **History sensors empty:** the charger has no finished session yet, its clock is wrong, or its firmware does not answer the history read. Status and the current limit still work. Like every entity here, the history sensors are unavailable while the charger cannot be reached.
+- **History sensors empty:** the charger has no finished session yet, its clock is wrong, or its firmware does not answer the history read. Status and the current limit still work. Once read, they do not need the charger: they keep their values while it is switched off. A session that ended just before the charger was switched off is added at the next reading, when the charger is on again.
 
 ## Development
 

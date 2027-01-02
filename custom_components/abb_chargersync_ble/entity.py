@@ -26,5 +26,10 @@ class ChargerEntity(CoordinatorEntity[ChargerCoordinator]):
             serial_number=number,
             # Nothing is read when the charger was out of reach at start-up: then keep what the registry knows.
             **({"model": coordinator.data.get("model"), "sw_version": coordinator.data.get("firmware")}
-               if coordinator.data else {}),
+               if coordinator.last_update_success else {}),
         )
+
+    @property
+    def available(self) -> bool:
+        """What comes from the stored log is shown without the charger; everything else needs a reading."""
+        return self._key in self.coordinator.history or super().available

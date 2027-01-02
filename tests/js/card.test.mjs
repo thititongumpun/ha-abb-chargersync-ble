@@ -52,9 +52,26 @@ test("no charger, an unreachable charger and an empty history do not break the c
   const hass = fakeHass();
   for (const state of Object.values(hass.states)) Object.assign(state, { state: "unavailable", attributes: {} });
   const html = render(model(hass, {}), "en");
-  assert.match(html, /Out of reach/);
+  assert.match(html, /Off or out of reach/);
   assert.match(html, /No charging sessions yet/);
   assert.match(html, /disabled/);
+});
+
+test("a charger that is switched off still shows its history", () => {
+  const hass = fakeHass();
+  const log = ["last_session_energy", "month_energy", "last_month_energy", "last_session_cost", "month_cost", "last_month_cost"];
+  for (const [id, entity] of Object.entries(hass.entities)) {
+    if (entity.platform === "abb_chargersync_ble" && !log.includes(entity.translation_key)) {
+      Object.assign(hass.states[id], { state: "unavailable", attributes: {} });
+    }
+  }
+  const html = render(model(hass, {}), "en");
+  assert.match(html, /Off or out of reach/);
+  assert.match(html, /disabled/); // the limit slider
+  assert.match(html, /138\.9/);
+  assert.match(html, /5 sessions/);
+  assert.equal(html.match(/class="bar[ "]/g).length, 12);
+  assert.equal(html.match(/class="row"/g).length, 5);
 });
 
 test("text from Home Assistant is escaped", () => {

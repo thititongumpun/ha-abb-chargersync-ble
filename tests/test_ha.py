@@ -196,6 +196,44 @@ async def test_start_up_without_the_charger_keeps_what_is_known_about_it(hass, r
     assert limit.state == "unavailable" and "restored" not in limit.attributes
 
 
+async def test_history_stays_on_show_while_the_charger_is_switched_off(hass, freezer, radio):
+    freezer.move_to("2027-01-20 12:00:00+00:00")  # the fake charger's one session ended on 15 January 2027
+    entry = await setup(hass)
+    radio.seen.return_value = None
+    freezer.move_to("2027-02-03 12:00:00+00:00")  # off over a month end
+    await later(hass, 300)
+    # What only the charger knows is unavailable, never the last value it gave.
+    for platform, key in (("sensor", "state"), ("number", "limit"), ("sensor", "total_energy"), ("sensor", "power")):
+        assert state(hass, platform, key).state == "unavailable", key
+    # What comes from the stored log stays, and follows the calendar.
+    assert state(hass, "sensor", "month_energy").state in ("0", "0.0")
+    assert state(hass, "sensor", "last_month_energy").state == "12.5"
+    assert state(hass, "sensor", "last_session_energy").attributes["sessions"][0]["energy"] == 12.5
+
+    # Home Assistant restarts while the charger is still off: the same, straight from the stored log.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert state(hass, "sensor", "state").state == "unavailable"
+    assert state(hass, "sensor", "last_month_energy").state == "12.5"
+    assert state(hass, "sensor", "month_energy").attributes["monthly"][1]["energy"] == 12.5
+
+
+async def test_a_new_month_moves_the_history_without_any_reading(hass, freezer, radio):
+    freezer.move_to("2027-01-20 12:00:00+00:00")
+    coordinator = (await setup(hass)).runtime_data
+    radio.script = [WRONG_KEY, WRONG_KEY]  # a refused key: Home Assistant stops reading until the owner signs in
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert state(hass, "sensor", "state").state == "unavailable"
+    assert state(hass, "sensor", "month_energy").state == "12.5"
+
+    freezer.move_to("2027-02-01 08:00:01+00:00")  # just after midnight where the test instance lives
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert state(hass, "sensor", "month_energy").state in ("0", "0.0")
+    assert state(hass, "sensor", "last_month_energy").state == "12.5"
+
+
 async def test_with_polling_switched_off_the_set_up_is_retried_as_before(hass, radio):
     radio.seen.return_value = None  # loaded, nothing would look for the charger again
     entry = MockConfigEntry(domain=DOMAIN, unique_id=SERIAL, data=DATA, pref_disable_polling=True)
