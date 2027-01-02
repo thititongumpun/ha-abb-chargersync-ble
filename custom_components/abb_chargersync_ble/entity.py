@@ -23,7 +23,8 @@ class ChargerEntity(CoordinatorEntity[ChargerCoordinator]):
             connections={(CONNECTION_BLUETOOTH, coordinator.address)},
             name=entry.title,
             manufacturer="ABB",
-            model=coordinator.data.get("model"),
-            sw_version=coordinator.data.get("firmware"),
             serial_number=number,
+            # Nothing is read when the charger was out of reach at start-up: then keep what the registry knows.
+            **({"model": coordinator.data.get("model"), "sw_version": coordinator.data.get("firmware")}
+               if coordinator.data else {}),
         )

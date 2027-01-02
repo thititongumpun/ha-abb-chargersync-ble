@@ -23,6 +23,12 @@ from .protocol import ProtocolError, advertised
 from .sessions import merge, restore, summary
 
 _LOGGER = logging.getLogger(__name__)
+# How often to look for a charger that is out of reach. A look in Home Assistant's own list, not a connection.
+LOOK_AGAIN = timedelta(seconds=30)
+
+
+class OutOfReach(UpdateFailed):
+    """Home Assistant's Bluetooth does not see the charger: switched off, too far, or held by the phone app."""
 
 
 def session_store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, dict]]:
@@ -40,8 +46,9 @@ def hand_over(hass: HomeAssistant, number: str, sessions: list[dict]) -> None:
 
 class ChargerCoordinator(DataUpdateCoordinator[dict]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
-        super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN, update_interval=timedelta(
-            seconds=entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)))
+        self._interval = timedelta(seconds=entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+        super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN, update_interval=self._interval)
+        self.data = {}  # nothing read yet: the entry also loads while the charger is out of reach
         data = entry.data
         self.address: str = data[CONF_ADDRESS]
         self._creds = Credentials(data[CONF_DEVICE_NUMBER], data[CONF_USER_ID],
@@ -59,7 +66,12 @@ class ChargerCoordinator(DataUpdateCoordinator[dict]):
             await self._store.async_save(self._log)
 
     async def _async_update_data(self) -> dict:
-        return await self._read()
+        self.update_interval = self._interval
+        try:
+            return await self._read()
+        except OutOfReach:
+            self.update_interval = LOOK_AGAIN  # so it is read soon after it is back, not a whole interval later
+            raise
 
     async def async_set_limit(self, amps: int) -> None:
         try:
@@ -93,7 +105,7 @@ class ChargerCoordinator(DataUpdateCoordinator[dict]):
         async with self._lock:
             info = bluetooth.async_last_service_info(self.hass, self.address, connectable=True)
             if info is None:
-                raise UpdateFailed("Charger is not in Bluetooth range")
+                raise OutOfReach("Charger is not in Bluetooth range")
             try:
                 mode, version = advertised(info.manufacturer_data)
                 if mode != 1:

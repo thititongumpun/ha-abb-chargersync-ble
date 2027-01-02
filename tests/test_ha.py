@@ -15,8 +15,10 @@ pytest.importorskip("pytest_homeassistant")
 from bleak.exc import BleakError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant.common import MockConfigEntry
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from test_client import ADVERTISED, KEY, SERIAL, USER, FakeCharger
 
 from abb_chargersync_ble import protocol as p
@@ -75,7 +77,7 @@ class FakeBle:
 def radio(hass, enable_bluetooth):
     radio = Radio()
     with patch(f"{PKG}.coordinator.establish_connection", radio.connect), \
-            patch(f"{PKG}.coordinator.bluetooth.async_last_service_info", return_value=ADVERT):
+            patch(f"{PKG}.coordinator.bluetooth.async_last_service_info", return_value=ADVERT) as radio.seen:
         yield radio
 
 
@@ -90,6 +92,11 @@ async def setup(hass, expected=ConfigEntryState.LOADED, **data):
 
 def state(hass, platform, key):
     return hass.states.get(er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{SERIAL}_{key}"))
+
+
+async def later(hass, seconds):
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds + 1))
+    await hass.async_block_till_done(wait_background_tasks=True)  # a scheduled refresh is a background task
 
 
 def reauths(hass):
@@ -141,8 +148,68 @@ async def test_disconnect_error_does_not_hide_the_reading(hass, radio):
 
 async def test_failed_session_still_disconnects(hass, radio):
     radio.quirks = {"results": {(p.STATUS, 0): 5}}
+    # In reach but not answering at start-up: Home Assistant's own set-up retry is quick at first, so it stays.
     await setup(hass, ConfigEntryState.SETUP_RETRY)
     assert radio.events == ["open", "close"]
+
+
+async def test_a_charger_in_reach_that_fails_is_not_asked_more_often(hass, radio):
+    entry = await setup(hass)
+    radio.quirks = {"results": {(p.STATUS, 0): 5}}
+    await later(hass, 300)
+    assert state(hass, "sensor", "state").state == "unavailable"
+    assert entry.runtime_data.update_interval == timedelta(seconds=300)  # quick retries would keep the phone app out
+
+
+async def test_a_charger_that_was_out_of_reach_is_read_as_soon_as_it_is_back(hass, caplog, radio):
+    radio.seen.return_value = None  # switched off, or busy with the phone app, while Home Assistant starts
+    entry = await setup(hass)
+    away = state(hass, "sensor", "state")
+    # Not the placeholder Home Assistant shows for an entity that failed to load.
+    assert away.state == "unavailable" and "restored" not in away.attributes and radio.events == []
+    assert "restored" not in state(hass, "number", "limit").attributes
+    assert "not in Bluetooth range" in caplog.text  # the only trace of why everything is unavailable
+
+    radio.seen.return_value = ADVERT
+    await later(hass, 30)
+    assert state(hass, "sensor", "state").state == "idle"
+    assert entry.runtime_data.update_interval == timedelta(seconds=300)
+
+    radio.seen.return_value = None  # and away again, now with the entry loaded
+    await later(hass, 300)
+    assert state(hass, "sensor", "state").state == "unavailable"
+    radio.seen.return_value = ADVERT
+    await later(hass, 30)
+    assert state(hass, "sensor", "state").state == "idle"
+
+
+async def test_start_up_without_the_charger_keeps_what_is_known_about_it(hass, radio):
+    entry = await setup(hass)
+    device = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)[0]
+    assert device.model and device.sw_version
+    radio.seen.return_value = None
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    after = dr.async_get(hass).async_get(device.id)
+    assert (after.model, after.sw_version) == (device.model, device.sw_version)
+    limit = state(hass, "number", "limit")
+    assert limit.state == "unavailable" and "restored" not in limit.attributes
+
+
+async def test_with_polling_switched_off_the_set_up_is_retried_as_before(hass, radio):
+    radio.seen.return_value = None  # loaded, nothing would look for the charger again
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=SERIAL, data=DATA, pref_disable_polling=True)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_a_stored_log_that_cannot_be_read_stops_set_up(hass, radio):
+    # Loading without it would save a new log over the old one at the next reading.
+    with patch(f"{PKG}.coordinator.Store.async_load", side_effect=HomeAssistantError("disk")):
+        await setup(hass, ConfigEntryState.SETUP_RETRY)
+    assert radio.events == []
 
 
 async def test_one_refusal_is_retried_and_two_ask_to_sign_in(hass, radio):

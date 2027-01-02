@@ -97,6 +97,7 @@ Start and stop charging, schedules, charge modes, RFID cards, firmware updates, 
 
 - **"Home Assistant cannot see the charger over Bluetooth"** during setup: close the phone app, check that the charger appears under Settings → Devices & services → Bluetooth → advertisement monitor, and move the adapter or proxy closer.
 - **Entities unavailable now and then:** the phone app was connected, or the signal is weak. The next reading retries.
+- **Charger switched off, or out of reach for a while:** the entities stay unavailable, also across a restart of Home Assistant. Home Assistant looks for the charger every 30 seconds and reads it when it is seen again, so there is nothing to reload. (With polling switched off for the entry, Home Assistant's own set-up retry applies instead, up to ten minutes apart.)
 - **Asked to sign in again:** the key was refused twice in a row. Signing in fetches it again.
 - **History sensors empty:** the charger has no finished session yet, its clock is wrong, or its firmware does not answer the history read. Status and the current limit still work. Like every entity here, the history sensors are unavailable while the charger cannot be reached.
 
